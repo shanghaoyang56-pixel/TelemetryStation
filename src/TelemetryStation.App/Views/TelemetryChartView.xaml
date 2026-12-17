@@ -1,0 +1,20 @@
+<UserControl x:Class="TelemetryStation.App.Views.TelemetryChartView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:sp="clr-namespace:ScottPlot.WPF;assembly=ScottPlot.WPF">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition />
+            <RowDefinition />
+        </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition />
+            <ColumnDefinition />
+        </Grid.ColumnDefinitions>
+
+        <sp:WpfPlot x:Name="TemperaturePlot" Grid.Row="0" Grid.Column="0" />
+        <sp:WpfPlot x:Name="VoltagePlot" Grid.Row="0" Grid.Column="1" />
+        <sp:WpfPlot x:Name="CurrentPlot" Grid.Row="1" Grid.Column="0" />
+        <sp:WpfPlot x:Name="AttitudePlot" Grid.Row="1" Grid.Column="1" />
+    </Grid>
+</UserControl>

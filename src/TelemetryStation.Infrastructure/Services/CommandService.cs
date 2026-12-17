@@ -42,8 +42,17 @@ public sealed class CommandService : IDisposable
     public Task<CommandResult> SetSamplePeriodAsync(ushort periodMs, CancellationToken ct = default)
         => SendAsync(CommandCode.SetParameter, new SetParameterPayload(periodMs).Encode(), ct);
 
+    /// <summary>每发出一帧时触发（含重发和心跳），参数是完整帧字节，用于原始帧 Hex 显示。</summary>
+    public event Action<byte[]>? FrameSent;
+
     public Task SendHeartbeatAsync(CancellationToken ct = default)
-        => _transport.SendAsync(FrameBuilder.Build(CommandCode.Heartbeat, _sequence.Next(), []), ct);
+        => SendRawAsync(FrameBuilder.Build(CommandCode.Heartbeat, _sequence.Next(), []), ct);
+
+    private async Task SendRawAsync(byte[] frame, CancellationToken ct)
+    {
+        await _transport.SendAsync(frame, ct);
+        FrameSent?.Invoke(frame);
+    }
 
     public async Task<CommandResult> SendAsync(CommandCode command, byte[] payload, CancellationToken ct = default)
     {
@@ -57,7 +66,7 @@ public sealed class CommandService : IDisposable
         {
             for (var attempt = 1; attempt <= MaxAttempts; attempt++)
             {
-                await _transport.SendAsync(frame, ct);
+                await SendRawAsync(frame, ct);
                 try
                 {
                     var result = await tcs.Task.WaitAsync(Timeout, ct);

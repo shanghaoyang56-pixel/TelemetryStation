@@ -49,6 +49,9 @@ public sealed class AcquisitionService : IDisposable
     /// <summary>收到指令应答时触发（在接收线程上）。</summary>
     public event Action<AckPayload>? AckReceived;
 
+    /// <summary>每收到一个通过校验的帧时触发（在接收线程上），用于原始帧 Hex 显示。</summary>
+    public event Action<Frame>? FrameReceived;
+
     /// <summary>距上次收到心跳的时间；从未收到则为 null。</summary>
     public TimeSpan? SinceLastHeartbeat =>
         Interlocked.Read(ref _lastHeartbeatTimestamp) is var ts and not 0 ? _timeProvider.GetElapsedTime(ts) : null;
@@ -104,6 +107,7 @@ public sealed class AcquisitionService : IDisposable
     {
         foreach (var frame in frames)
         {
+            FrameReceived?.Invoke(frame);
             try
             {
                 Handle(frame);

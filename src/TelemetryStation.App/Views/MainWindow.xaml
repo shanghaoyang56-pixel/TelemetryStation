@@ -4,16 +4,22 @@
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:vm="clr-namespace:TelemetryStation.App.ViewModels"
+        xmlns:views="clr-namespace:TelemetryStation.App.Views"
+        xmlns:controls="clr-namespace:TelemetryStation.App.Controls"
         mc:Ignorable="d"
         d:DataContext="{d:DesignInstance Type=vm:MainViewModel}"
-        Title="TelemetryStation 遥测地面站" Height="720" Width="1180">
+        Title="TelemetryStation 遥测地面站" Height="800" Width="1360">
+    <Window.Resources>
+        <SolidColorBrush x:Key="AlarmBrush" Color="#E5484D" />
+    </Window.Resources>
+
     <Grid Margin="10">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="300" />
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
 
-        <!-- 左侧：连接、统计、数值、指令 -->
+        <!-- 左侧：连接、状态、统计、数值、指令 -->
         <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto">
             <StackPanel Margin="0,0,10,0">
                 <GroupBox Header="连接">
@@ -53,6 +59,17 @@
                     </StackPanel>
                 </GroupBox>
 
+                <GroupBox Header="状态">
+                    <WrapPanel>
+                        <controls:StatusLamp Text="链路" IsOn="{Binding IsConnected}" />
+                        <controls:StatusLamp Text="心跳" IsOn="{Binding IsHeartbeatOk}" />
+                        <controls:StatusLamp Text="载荷" IsOn="{Binding IsPayloadOn}" />
+                        <controls:StatusLamp Text="加热器" IsOn="{Binding IsHeaterOn}" />
+                        <controls:StatusLamp Text="低电压" IsOn="{Binding IsLowVoltage}" OnBrush="{StaticResource AlarmBrush}" />
+                        <controls:StatusLamp Text="姿态异常" IsOn="{Binding IsAttitudeAbnormal}" OnBrush="{StaticResource AlarmBrush}" />
+                    </WrapPanel>
+                </GroupBox>
+
                 <GroupBox Header="通信统计">
                     <StackPanel>
                         <TextBlock Text="{Binding StatsText}" TextWrapping="Wrap" />
@@ -61,7 +78,7 @@
                 </GroupBox>
 
                 <GroupBox Header="最新遥测">
-                    <TextBlock Text="{Binding LatestText}" FontFamily="Consolas" />
+                    <TextBlock Text="{Binding LatestText}" FontFamily="Consolas, Microsoft YaHei" />
                 </GroupBox>
 
                 <GroupBox Header="遥控指令">
@@ -69,11 +86,13 @@
                         <WrapPanel>
                             <Button Content="载荷开" Command="{Binding PayloadOnCommand}" />
                             <Button Content="载荷关" Command="{Binding PayloadOffCommand}" />
+                            <Button Content="加热开" Command="{Binding HeaterOnCommand}" />
+                            <Button Content="加热关" Command="{Binding HeaterOffCommand}" />
                             <Button Content="复位" Command="{Binding ResetDeviceCommand}" />
                         </WrapPanel>
                         <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
                             <TextBlock Text="采样周期(ms)" VerticalAlignment="Center" Margin="0,0,6,0" />
-                            <TextBox Text="{Binding SamplePeriodMs}" Width="60" />
+                            <TextBox Text="{Binding SamplePeriodMs}" Width="60" VerticalAlignment="Center" />
                             <Button Content="设置" Command="{Binding SetPeriodCommand}" Margin="6,0,0,0" />
                         </StackPanel>
                     </StackPanel>
@@ -81,21 +100,46 @@
             </StackPanel>
         </ScrollViewer>
 
-        <!-- 右侧：曲线（阶段 4）+ 日志 -->
+        <!-- 右侧：曲线 + 日志 -->
         <Grid Grid.Column="1">
             <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
-                <RowDefinition Height="200" />
+                <RowDefinition Height="5" />
+                <RowDefinition Height="220" />
             </Grid.RowDefinitions>
 
-            <Border BorderBrush="#DDD" BorderThickness="1" Background="#FAFAFA">
-                <TextBlock Text="阶段 4：这里放 ScottPlot.WPF 实时曲线（温度、电压、电流、三轴姿态）"
-                           HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#888" />
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                <CheckBox Content="暂停曲线" IsChecked="{Binding IsChartPaused}" VerticalAlignment="Center" Margin="0,0,16,0" />
+                <TextBlock Text="时间窗口" VerticalAlignment="Center" Margin="0,0,6,0" />
+                <ComboBox ItemsSource="{Binding ChartWindowOptions}" SelectedItem="{Binding ChartWindowSeconds}" Width="70" />
+                <TextBlock Text="秒" VerticalAlignment="Center" Margin="4,0,16,0" />
+                <Button Content="清空曲线" Command="{Binding ClearChartCommand}" Margin="0" />
+                <TextBlock Text="提示：滚轮缩放、左键拖动平移，暂停后可查看历史" Foreground="#888" VerticalAlignment="Center" Margin="16,0,0,0" />
+            </StackPanel>
+
+            <Border Grid.Row="1" BorderBrush="#DDD" BorderThickness="1">
+                <views:TelemetryChartView x:Name="ChartView" />
             </Border>
 
-            <GroupBox Grid.Row="1" Header="日志" Margin="0,8,0,0">
-                <ListBox ItemsSource="{Binding Logs}" FontFamily="Consolas" />
-            </GroupBox>
+            <GridSplitter Grid.Row="2" HorizontalAlignment="Stretch" Background="Transparent" />
+
+            <TabControl Grid.Row="3">
+                <TabItem Header="运行日志">
+                    <ListBox ItemsSource="{Binding Logs}" FontFamily="Consolas, Microsoft YaHei" />
+                </TabItem>
+                <TabItem Header="原始帧 (Hex)">
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,2,0,4">
+                            <CheckBox Content="记录原始帧" IsChecked="{Binding ShowRawFrames}" VerticalAlignment="Center" Margin="0,0,16,0" />
+                            <CheckBox Content="隐藏心跳" IsChecked="{Binding HideHeartbeatFrames}" VerticalAlignment="Center" Margin="0,0,16,0" />
+                            <Button Content="清空" Command="{Binding ClearRawFramesCommand}" Margin="0" />
+                        </StackPanel>
+                        <ListBox x:Name="RawFrameList" ItemsSource="{Binding RawFrames}" FontFamily="Consolas"
+                                 VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" />
+                    </DockPanel>
+                </TabItem>
+            </TabControl>
         </Grid>
     </Grid>
 </Window>
