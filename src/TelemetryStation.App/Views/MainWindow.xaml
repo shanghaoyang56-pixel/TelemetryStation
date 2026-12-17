@@ -1,0 +1,101 @@
+<Window x:Class="TelemetryStation.App.Views.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:vm="clr-namespace:TelemetryStation.App.ViewModels"
+        mc:Ignorable="d"
+        d:DataContext="{d:DesignInstance Type=vm:MainViewModel}"
+        Title="TelemetryStation 遥测地面站" Height="720" Width="1180">
+    <Grid Margin="10">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="300" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <!-- 左侧：连接、统计、数值、指令 -->
+        <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto">
+            <StackPanel Margin="0,0,10,0">
+                <GroupBox Header="连接">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton Content="串口" IsChecked="{Binding UseSerial}" Margin="0,0,12,0" />
+                            <RadioButton Content="TCP" IsChecked="{Binding UseTcp}" />
+                        </StackPanel>
+
+                        <Grid Margin="0,6,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="70" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition />
+                                <RowDefinition />
+                                <RowDefinition />
+                                <RowDefinition />
+                            </Grid.RowDefinitions>
+                            <TextBlock Text="串口" VerticalAlignment="Center" />
+                            <ComboBox Grid.Column="1" ItemsSource="{Binding PortNames}" SelectedItem="{Binding SelectedPort}" Margin="0,2" />
+                            <TextBlock Grid.Row="1" Text="波特率" VerticalAlignment="Center" />
+                            <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding BaudRate}" Margin="0,2" />
+                            <TextBlock Grid.Row="2" Text="主机" VerticalAlignment="Center" />
+                            <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding TcpHost}" Margin="0,2" />
+                            <TextBlock Grid.Row="3" Text="端口" VerticalAlignment="Center" />
+                            <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding TcpPort}" Margin="0,2" />
+                        </Grid>
+
+                        <StackPanel Orientation="Horizontal">
+                            <Button Content="刷新串口" Command="{Binding RefreshPortsCommand}" />
+                            <Button Content="连接" Command="{Binding ConnectCommand}" />
+                            <Button Content="断开" Command="{Binding DisconnectCommand}" />
+                        </StackPanel>
+                        <TextBlock Text="{Binding ConnectionText}" Margin="0,6,0,0" FontWeight="SemiBold" />
+                    </StackPanel>
+                </GroupBox>
+
+                <GroupBox Header="通信统计">
+                    <StackPanel>
+                        <TextBlock Text="{Binding StatsText}" TextWrapping="Wrap" />
+                        <Button Content="清零" Command="{Binding ResetStatsCommand}" HorizontalAlignment="Left" />
+                    </StackPanel>
+                </GroupBox>
+
+                <GroupBox Header="最新遥测">
+                    <TextBlock Text="{Binding LatestText}" FontFamily="Consolas" />
+                </GroupBox>
+
+                <GroupBox Header="遥控指令">
+                    <StackPanel>
+                        <WrapPanel>
+                            <Button Content="载荷开" Command="{Binding PayloadOnCommand}" />
+                            <Button Content="载荷关" Command="{Binding PayloadOffCommand}" />
+                            <Button Content="复位" Command="{Binding ResetDeviceCommand}" />
+                        </WrapPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                            <TextBlock Text="采样周期(ms)" VerticalAlignment="Center" Margin="0,0,6,0" />
+                            <TextBox Text="{Binding SamplePeriodMs}" Width="60" />
+                            <Button Content="设置" Command="{Binding SetPeriodCommand}" Margin="6,0,0,0" />
+                        </StackPanel>
+                    </StackPanel>
+                </GroupBox>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- 右侧：曲线（阶段 4）+ 日志 -->
+        <Grid Grid.Column="1">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*" />
+                <RowDefinition Height="200" />
+            </Grid.RowDefinitions>
+
+            <Border BorderBrush="#DDD" BorderThickness="1" Background="#FAFAFA">
+                <TextBlock Text="阶段 4：这里放 ScottPlot.WPF 实时曲线（温度、电压、电流、三轴姿态）"
+                           HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#888" />
+            </Border>
+
+            <GroupBox Grid.Row="1" Header="日志" Margin="0,8,0,0">
+                <ListBox ItemsSource="{Binding Logs}" FontFamily="Consolas" />
+            </GroupBox>
+        </Grid>
+    </Grid>
+</Window>

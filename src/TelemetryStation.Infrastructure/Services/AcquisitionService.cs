@@ -1,0 +1,157 @@
+using System.Threading.Channels;
+using Microsoft.Extensions.Logging;
+using TelemetryStation.Core.Abstractions;
+using TelemetryStation.Core.Models;
+using TelemetryStation.Protocol;
+using TelemetryStation.Protocol.Payloads;
+
+namespace TelemetryStation.Infrastructure.Services;
+
+/// <summary>
+/// 采集服务：接收线程上把字节流切成帧、解码，然后写入 Channel 队列。
+/// 界面和存储各自从队列消费，接收线程从不直接碰界面。
+/// </summary>
+public sealed class AcquisitionService : IDisposable
+{
+    private readonly ITransport _transport;
+    private readonly ILogger<AcquisitionService> _logger;
+    private readonly TimeProvider _timeProvider;
+    private readonly FrameParser _parser;
+    private readonly SequenceTracker _frameSequence = new();
+    private readonly object _parseLock = new();
+    private readonly ITimer _pollTimer;
+
+    private readonly Channel<TelemetryPoint> _telemetry = Channel.CreateBounded<TelemetryPoint>(
+        new BoundedChannelOptions(10_000) { FullMode = BoundedChannelFullMode.DropOldest });
+
+    private readonly Channel<AlarmEvent> _alarms = Channel.CreateUnbounded<AlarmEvent>();
+
+    private long _lastHeartbeatTimestamp;
+
+    public AcquisitionService(ITransport transport, ILogger<AcquisitionService> logger, TimeProvider? timeProvider = null)
+    {
+        _transport = transport;
+        _logger = logger;
+        _timeProvider = timeProvider ?? TimeProvider.System;
+        _parser = new FrameParser(TimeSpan.FromMilliseconds(500), _timeProvider);
+        _transport.DataReceived += OnDataReceived;
+
+        // 空闲时也定期检查半包超时。
+        _pollTimer = _timeProvider.CreateTimer(_ => Poll(), null, TimeSpan.FromMilliseconds(200), TimeSpan.FromMilliseconds(200));
+    }
+
+    /// <summary>遥测数据队列（换算后）。</summary>
+    public ChannelReader<TelemetryPoint> Telemetry => _telemetry.Reader;
+
+    /// <summary>设备告警队列。</summary>
+    public ChannelReader<AlarmEvent> Alarms => _alarms.Reader;
+
+    /// <summary>收到指令应答时触发（在接收线程上）。</summary>
+    public event Action<AckPayload>? AckReceived;
+
+    /// <summary>距上次收到心跳的时间；从未收到则为 null。</summary>
+    public TimeSpan? SinceLastHeartbeat =>
+        Interlocked.Read(ref _lastHeartbeatTimestamp) is var ts and not 0 ? _timeProvider.GetElapsedTime(ts) : null;
+
+    public CommunicationStats GetStats()
+    {
+        lock (_parseLock)
+        {
+            return new CommunicationStats(
+                _frameSequence.Received, _frameSequence.Lost, _parser.CrcErrors, _parser.DiscardedBytes);
+        }
+    }
+
+    public void ResetStats()
+    {
+        lock (_parseLock)
+        {
+            _frameSequence.Reset();
+        }
+    }
+
+    public void Dispose()
+    {
+        _transport.DataReceived -= OnDataReceived;
+        _pollTimer.Dispose();
+        _telemetry.Writer.TryComplete();
+        _alarms.Writer.TryComplete();
+    }
+
+    private void OnDataReceived(ReadOnlyMemory<byte> data)
+    {
+        IReadOnlyList<Frame> frames;
+        lock (_parseLock)
+        {
+            frames = _parser.Append(data.Span);
+        }
+
+        Dispatch(frames);
+    }
+
+    private void Poll()
+    {
+        IReadOnlyList<Frame> frames;
+        lock (_parseLock)
+        {
+            frames = _parser.Poll();
+        }
+
+        Dispatch(frames);
+    }
+
+    private void Dispatch(IReadOnlyList<Frame> frames)
+    {
+        foreach (var frame in frames)
+        {
+            try
+            {
+                Handle(frame);
+            }
+            catch (ProtocolException ex)
+            {
+                _logger.LogWarning("负载格式错误：{Frame}，{Message}", frame, ex.Message);
+            }
+        }
+    }
+
+    private void Handle(Frame frame)
+    {
+        var now = _timeProvider.GetUtcNow();
+
+        // 下位机所有帧共用一个序号计数器，所以按全部帧统计丢包。
+        lock (_parseLock)
+        {
+            _frameSequence.Observe(frame.Sequence);
+        }
+
+        switch (frame.Command)
+        {
+            case CommandCode.Telemetry:
+            {
+                var point = TelemetryPayload.Decode(frame.Payload).ToPoint(frame.Sequence, now);
+                _telemetry.Writer.TryWrite(point);
+                break;
+            }
+
+            case CommandCode.Heartbeat:
+                Interlocked.Exchange(ref _lastHeartbeatTimestamp, _timeProvider.GetTimestamp());
+                break;
+
+            case CommandCode.CommandAck:
+                AckReceived?.Invoke(AckPayload.Decode(frame.Payload));
+                break;
+
+            case CommandCode.DeviceAlarm:
+            {
+                var alarm = DeviceAlarmPayload.Decode(frame.Payload);
+                _alarms.Writer.TryWrite(new AlarmEvent(now, AlarmSource.Device, alarm.Code, alarm.Description));
+                break;
+            }
+
+            default:
+                _logger.LogDebug("忽略命令字 {Command}", frame.Command);
+                break;
+        }
+    }
+}
