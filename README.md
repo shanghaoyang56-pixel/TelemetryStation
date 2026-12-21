@@ -86,7 +86,7 @@ dotnet run --project src/TelemetryStation.Simulator -- --tcp 9000 --drop 0.05 --
 # 本地打包：输出 artifacts/TelemetryStation-win-x64.zip（自包含单文件 exe）
 ./scripts/publish.ps1 -Version 1.0.0
 
-# 正式发布：推送标签，GitHub Actions 自动测试、打包并创建 Release
+# 正式发布（二选一）：GitHub 网页 Actions → Release → Run workflow 填版本号；或推送标签
 git tag v1.0.0
 git push origin v1.0.0
 ```
