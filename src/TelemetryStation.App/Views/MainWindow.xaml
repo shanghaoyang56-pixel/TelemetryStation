@@ -8,9 +8,19 @@
         xmlns:controls="clr-namespace:TelemetryStation.App.Controls"
         mc:Ignorable="d"
         d:DataContext="{d:DesignInstance Type=vm:MainViewModel}"
-        Title="TelemetryStation 遥测地面站" Height="800" Width="1360">
+        Title="TelemetryStation 遥测地面站" Height="860" Width="1400">
     <Window.Resources>
         <SolidColorBrush x:Key="AlarmBrush" Color="#E5484D" />
+
+        <!-- 告警列表：未恢复的标红，恢复的标绿 -->
+        <Style x:Key="AlarmRowStyle" TargetType="ListViewItem">
+            <Setter Property="Foreground" Value="#C62828" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsRecovered}" Value="True">
+                    <Setter Property="Foreground" Value="#2E7D32" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
     </Window.Resources>
 
     <Grid Margin="10">
@@ -19,7 +29,7 @@
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
 
-        <!-- 左侧：连接、状态、统计、数值、指令 -->
+        <!-- 左侧：连接、状态、统计、记录、阈值、数值、指令 -->
         <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto">
             <StackPanel Margin="0,0,10,0">
                 <GroupBox Header="连接">
@@ -60,20 +70,60 @@
                 </GroupBox>
 
                 <GroupBox Header="状态">
-                    <WrapPanel>
-                        <controls:StatusLamp Text="链路" IsOn="{Binding IsConnected}" />
-                        <controls:StatusLamp Text="心跳" IsOn="{Binding IsHeartbeatOk}" />
-                        <controls:StatusLamp Text="载荷" IsOn="{Binding IsPayloadOn}" />
-                        <controls:StatusLamp Text="加热器" IsOn="{Binding IsHeaterOn}" />
-                        <controls:StatusLamp Text="低电压" IsOn="{Binding IsLowVoltage}" OnBrush="{StaticResource AlarmBrush}" />
-                        <controls:StatusLamp Text="姿态异常" IsOn="{Binding IsAttitudeAbnormal}" OnBrush="{StaticResource AlarmBrush}" />
-                    </WrapPanel>
+                    <StackPanel>
+                        <WrapPanel>
+                            <controls:StatusLamp Text="链路" IsOn="{Binding IsConnected}" />
+                            <controls:StatusLamp Text="心跳" IsOn="{Binding IsHeartbeatOk}" />
+                            <controls:StatusLamp Text="载荷" IsOn="{Binding IsPayloadOn}" />
+                            <controls:StatusLamp Text="加热器" IsOn="{Binding IsHeaterOn}" />
+                            <controls:StatusLamp Text="低电压" IsOn="{Binding IsLowVoltage}" OnBrush="{StaticResource AlarmBrush}" />
+                            <controls:StatusLamp Text="姿态异常" IsOn="{Binding IsAttitudeAbnormal}" OnBrush="{StaticResource AlarmBrush}" />
+                        </WrapPanel>
+                        <TextBlock Margin="0,4,0,0" TextWrapping="Wrap">
+                            <Run Text="当前告警：" />
+                            <Run Text="{Binding ActiveAlarmText, Mode=OneWay}" Foreground="{StaticResource AlarmBrush}" />
+                        </TextBlock>
+                    </StackPanel>
                 </GroupBox>
 
                 <GroupBox Header="通信统计">
                     <StackPanel>
                         <TextBlock Text="{Binding StatsText}" TextWrapping="Wrap" />
                         <Button Content="清零" Command="{Binding ResetStatsCommand}" HorizontalAlignment="Left" />
+                    </StackPanel>
+                </GroupBox>
+
+                <GroupBox Header="数据记录">
+                    <StackPanel>
+                        <CheckBox Content="记录遥测到数据库" IsChecked="{Binding IsRecording}" />
+                        <TextBlock Text="{Binding RecorderText}" TextWrapping="Wrap" Margin="0,4,0,0" />
+                        <TextBlock Text="{Binding DatabasePath}" TextWrapping="Wrap" Foreground="#888" FontSize="11" Margin="0,4,0,0" />
+                    </StackPanel>
+                </GroupBox>
+
+                <GroupBox Header="告警阈值">
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="100" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition />
+                                <RowDefinition />
+                                <RowDefinition />
+                                <RowDefinition />
+                            </Grid.RowDefinitions>
+                            <TextBlock Text="温度上限 ℃" VerticalAlignment="Center" />
+                            <TextBox Grid.Column="1" Text="{Binding MaxTemperatureC}" Margin="0,2" />
+                            <TextBlock Grid.Row="1" Text="电压下限 mV" VerticalAlignment="Center" />
+                            <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding MinVoltageMv}" Margin="0,2" />
+                            <TextBlock Grid.Row="2" Text="电流上限 mA" VerticalAlignment="Center" />
+                            <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding MaxCurrentMa}" Margin="0,2" />
+                            <TextBlock Grid.Row="3" Text="姿态上限 °" VerticalAlignment="Center" />
+                            <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding MaxAttitudeDeg}" Margin="0,2" />
+                        </Grid>
+                        <Button Content="应用" Command="{Binding ApplyThresholdsCommand}" HorizontalAlignment="Left" />
                     </StackPanel>
                 </GroupBox>
 
@@ -100,46 +150,110 @@
             </StackPanel>
         </ScrollViewer>
 
-        <!-- 右侧：曲线 + 日志 -->
-        <Grid Grid.Column="1">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="*" />
-                <RowDefinition Height="5" />
-                <RowDefinition Height="220" />
-            </Grid.RowDefinitions>
+        <!-- 右侧：实时监控 / 历史回放 -->
+        <TabControl Grid.Column="1">
+            <TabItem Header="实时监控">
+                <Grid Margin="4">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="5" />
+                        <RowDefinition Height="230" />
+                    </Grid.RowDefinitions>
 
-            <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
-                <CheckBox Content="暂停曲线" IsChecked="{Binding IsChartPaused}" VerticalAlignment="Center" Margin="0,0,16,0" />
-                <TextBlock Text="时间窗口" VerticalAlignment="Center" Margin="0,0,6,0" />
-                <ComboBox ItemsSource="{Binding ChartWindowOptions}" SelectedItem="{Binding ChartWindowSeconds}" Width="70" />
-                <TextBlock Text="秒" VerticalAlignment="Center" Margin="4,0,16,0" />
-                <Button Content="清空曲线" Command="{Binding ClearChartCommand}" Margin="0" />
-                <TextBlock Text="提示：滚轮缩放、左键拖动平移，暂停后可查看历史" Foreground="#888" VerticalAlignment="Center" Margin="16,0,0,0" />
-            </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                        <CheckBox Content="暂停曲线" IsChecked="{Binding IsChartPaused}" VerticalAlignment="Center" Margin="0,0,16,0" />
+                        <TextBlock Text="时间窗口" VerticalAlignment="Center" Margin="0,0,6,0" />
+                        <ComboBox ItemsSource="{Binding ChartWindowOptions}" SelectedItem="{Binding ChartWindowSeconds}" Width="70" />
+                        <TextBlock Text="秒" VerticalAlignment="Center" Margin="4,0,16,0" />
+                        <Button Content="清空曲线" Command="{Binding ClearChartCommand}" Margin="0" />
+                        <TextBlock Text="提示：滚轮缩放、左键拖动平移，暂停后可查看历史" Foreground="#888" VerticalAlignment="Center" Margin="16,0,0,0" />
+                    </StackPanel>
 
-            <Border Grid.Row="1" BorderBrush="#DDD" BorderThickness="1">
-                <views:TelemetryChartView x:Name="ChartView" />
-            </Border>
+                    <Border Grid.Row="1" BorderBrush="#DDD" BorderThickness="1">
+                        <views:TelemetryChartView x:Name="ChartView" />
+                    </Border>
 
-            <GridSplitter Grid.Row="2" HorizontalAlignment="Stretch" Background="Transparent" />
+                    <GridSplitter Grid.Row="2" HorizontalAlignment="Stretch" Background="Transparent" />
 
-            <TabControl Grid.Row="3">
-                <TabItem Header="运行日志">
-                    <ListBox ItemsSource="{Binding Logs}" FontFamily="Consolas, Microsoft YaHei" />
-                </TabItem>
-                <TabItem Header="原始帧 (Hex)">
-                    <DockPanel>
-                        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,2,0,4">
-                            <CheckBox Content="记录原始帧" IsChecked="{Binding ShowRawFrames}" VerticalAlignment="Center" Margin="0,0,16,0" />
-                            <CheckBox Content="隐藏心跳" IsChecked="{Binding HideHeartbeatFrames}" VerticalAlignment="Center" Margin="0,0,16,0" />
-                            <Button Content="清空" Command="{Binding ClearRawFramesCommand}" Margin="0" />
-                        </StackPanel>
-                        <ListBox x:Name="RawFrameList" ItemsSource="{Binding RawFrames}" FontFamily="Consolas"
-                                 VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" />
-                    </DockPanel>
-                </TabItem>
-            </TabControl>
-        </Grid>
+                    <TabControl Grid.Row="3">
+                        <TabItem Header="告警">
+                            <DockPanel>
+                                <Button DockPanel.Dock="Top" Content="清空列表" Command="{Binding ClearAlarmsCommand}"
+                                        HorizontalAlignment="Left" Margin="0,2,0,4" />
+                                <ListView ItemsSource="{Binding Alarms}" ItemContainerStyle="{StaticResource AlarmRowStyle}">
+                                    <ListView.View>
+                                        <GridView>
+                                            <GridViewColumn Header="时间" Width="100" DisplayMemberBinding="{Binding Time}" />
+                                            <GridViewColumn Header="类型" Width="50" DisplayMemberBinding="{Binding Kind}" />
+                                            <GridViewColumn Header="来源" Width="60" DisplayMemberBinding="{Binding Source}" />
+                                            <GridViewColumn Header="代码" Width="50" DisplayMemberBinding="{Binding Code}" />
+                                            <GridViewColumn Header="内容" Width="520" DisplayMemberBinding="{Binding Message}" />
+                                        </GridView>
+                                    </ListView.View>
+                                </ListView>
+                            </DockPanel>
+                        </TabItem>
+                        <TabItem Header="运行日志">
+                            <ListBox ItemsSource="{Binding Logs}" FontFamily="Consolas, Microsoft YaHei" />
+                        </TabItem>
+                        <TabItem Header="原始帧 (Hex)">
+                            <DockPanel>
+                                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,2,0,4">
+                                    <CheckBox Content="记录原始帧" IsChecked="{Binding ShowRawFrames}" VerticalAlignment="Center" Margin="0,0,16,0" />
+                                    <CheckBox Content="隐藏心跳" IsChecked="{Binding HideHeartbeatFrames}" VerticalAlignment="Center" Margin="0,0,16,0" />
+                                    <Button Content="清空" Command="{Binding ClearRawFramesCommand}" Margin="0" />
+                                </StackPanel>
+                                <ListBox x:Name="RawFrameList" ItemsSource="{Binding RawFrames}" FontFamily="Consolas"
+                                         VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" />
+                            </DockPanel>
+                        </TabItem>
+                    </TabControl>
+                </Grid>
+            </TabItem>
+
+            <TabItem Header="历史回放" DataContext="{Binding History}">
+                <Grid Margin="4">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="5" />
+                        <RowDefinition Height="200" />
+                    </Grid.RowDefinitions>
+
+                    <WrapPanel>
+                        <TextBlock Text="从" VerticalAlignment="Center" Margin="0,0,4,0" />
+                        <DatePicker SelectedDate="{Binding FromDate}" Width="120" VerticalAlignment="Center" />
+                        <TextBox Text="{Binding FromTime, UpdateSourceTrigger=PropertyChanged}" Width="70" Margin="4,0,12,0" VerticalAlignment="Center" />
+                        <TextBlock Text="到" VerticalAlignment="Center" Margin="0,0,4,0" />
+                        <DatePicker SelectedDate="{Binding ToDate}" Width="120" VerticalAlignment="Center" />
+                        <TextBox Text="{Binding ToTime, UpdateSourceTrigger=PropertyChanged}" Width="70" Margin="4,0,12,0" VerticalAlignment="Center" />
+                        <Button Content="查询" Command="{Binding QueryCommand}" FontWeight="SemiBold" />
+                        <Button Content="最近 5 分钟" Command="{Binding Last5MinutesCommand}" />
+                        <Button Content="最近 1 小时" Command="{Binding LastHourCommand}" />
+                        <Button Content="今天" Command="{Binding TodayCommand}" />
+                        <Button Content="导出 CSV" Command="{Binding ExportCsvCommand}" Margin="16,4,4,0" />
+                    </WrapPanel>
+
+                    <TextBlock Grid.Row="1" Text="{Binding SummaryText}" Margin="0,6,0,6" TextWrapping="Wrap" />
+
+                    <Border Grid.Row="2" BorderBrush="#DDD" BorderThickness="1">
+                        <views:TelemetryChartView x:Name="HistoryChart" IsHistoryMode="True" />
+                    </Border>
+
+                    <GridSplitter Grid.Row="3" HorizontalAlignment="Stretch" Background="Transparent" />
+
+                    <TabControl Grid.Row="4">
+                        <TabItem Header="告警记录">
+                            <ListBox ItemsSource="{Binding Alarms}" FontFamily="Consolas, Microsoft YaHei" />
+                        </TabItem>
+                        <TabItem Header="指令记录">
+                            <ListBox ItemsSource="{Binding Commands}" FontFamily="Consolas, Microsoft YaHei" />
+                        </TabItem>
+                    </TabControl>
+                </Grid>
+            </TabItem>
+        </TabControl>
     </Grid>
 </Window>

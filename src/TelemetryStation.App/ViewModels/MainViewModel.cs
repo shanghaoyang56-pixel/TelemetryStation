@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging;
 using TelemetryStation.Core.Abstractions;
 using TelemetryStation.Core.Models;
 using TelemetryStation.Infrastructure.Services;
+using TelemetryStation.Infrastructure.Storage;
 using TelemetryStation.Infrastructure.Transport;
 using TelemetryStation.Protocol;
 using TelemetryStation.Protocol.Payloads;
@@ -31,20 +32,53 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly ConcurrentQueue<string> _rawFrameQueue = new();
     private readonly List<TelemetryPoint> _batch = new(256);
 
+    private const int MaxAlarmLines = 200;
+    private const byte HeartbeatTimeoutCode = 0xC1;
+
+    private readonly TelemetryRecorder _recorder;
+    private readonly AlarmService _alarmService;
+    private readonly ITelemetryRepository _repository;
+    private readonly ConcurrentQueue<AlarmEvent> _thresholdAlarmQueue = new();
+
     private ITransport? _transport;
     private AcquisitionService? _acquisition;
     private CommandService? _commands;
     private long _lastHeartbeatSentTimestamp;
     private bool _heartbeatTimeoutReported;
 
-    public MainViewModel(ILoggerFactory loggerFactory, TimeProvider timeProvider)
+    public MainViewModel(
+        ILoggerFactory loggerFactory,
+        TimeProvider timeProvider,
+        TelemetryRecorder recorder,
+        AlarmService alarmService,
+        ITelemetryRepository repository,
+        HistoryViewModel history)
     {
         _loggerFactory = loggerFactory;
         _timeProvider = timeProvider;
+        _recorder = recorder;
+        _alarmService = alarmService;
+        _repository = repository;
+        History = history;
+
+        var t = alarmService.Thresholds;
+        (_maxTemperatureC, _minVoltageMv, _maxCurrentMa, _maxAttitudeDeg) =
+            (t.MaxTemperatureC, t.MinVoltageMv, t.MaxCurrentMa, t.MaxAttitudeDeg);
+
         _uiTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
         _uiTimer.Tick += (_, _) => OnUiTick();
         RefreshPorts();
     }
+
+    /// <summary>历史回放页的 ViewModel。</summary>
+    public HistoryViewModel History { get; }
+
+    /// <summary>数据库文件位置，显示在界面上方便找到。</summary>
+    public string DatabasePath =>
+        _repository is SqliteTelemetryRepository sqlite ? sqlite.DatabasePath : "（未知）";
+
+    /// <summary>告警列表（新的在最上面）。</summary>
+    public ObservableCollection<AlarmItem> Alarms { get; } = [];
 
     /// <summary>
     /// 每个 UI 刷新周期推送一批新的遥测点（在 UI 线程上触发）。
@@ -62,6 +96,52 @@ public sealed partial class MainViewModel : ObservableObject
     public ObservableCollection<string> RawFrames { get; } = [];
 
     public IReadOnlyList<int> ChartWindowOptions { get; } = [10, 30, 60, 120, 300];
+
+    // ---------------- 记录与告警 ----------------
+
+    /// <summary>是否把遥测写入数据库。告警和指令日志始终记录。</summary>
+    [ObservableProperty]
+    private bool _isRecording = true;
+
+    [ObservableProperty]
+    private string _recorderText = "—";
+
+    [ObservableProperty]
+    private string _activeAlarmText = "无";
+
+    [ObservableProperty]
+    private double _maxTemperatureC;
+
+    [ObservableProperty]
+    private double _minVoltageMv;
+
+    [ObservableProperty]
+    private double _maxCurrentMa;
+
+    [ObservableProperty]
+    private double _maxAttitudeDeg;
+
+    partial void OnIsRecordingChanged(bool value)
+    {
+        _recorder.IsRecording = value;
+        AddLog(value ? "开始记录遥测数据" : "暂停记录遥测数据");
+    }
+
+    [RelayCommand]
+    private void ApplyThresholds()
+    {
+        _alarmService.Thresholds = _alarmService.Thresholds with
+        {
+            MaxTemperatureC = MaxTemperatureC,
+            MinVoltageMv = MinVoltageMv,
+            MaxCurrentMa = MaxCurrentMa,
+            MaxAttitudeDeg = MaxAttitudeDeg,
+        };
+        AddLog($"告警阈值已更新：温度 ≤ {MaxTemperatureC} ℃，电压 ≥ {MinVoltageMv} mV，电流 ≤ {MaxCurrentMa} mA，姿态 ≤ {MaxAttitudeDeg}°");
+    }
+
+    [RelayCommand]
+    private void ClearAlarms() => Alarms.Clear();
 
     // ---------------- 连接参数 ----------------
 
@@ -189,7 +269,9 @@ public sealed partial class MainViewModel : ObservableObject
             _commands = new CommandService(transport, _acquisition, _loggerFactory.CreateLogger<CommandService>());
             _acquisition.FrameReceived += frame => EnqueueRawFrame("RX", frame.Command, FrameBuilder.Build(frame));
             _commands.FrameSent += bytes => EnqueueRawFrame("TX", (CommandCode)bytes[3], bytes);
+            _acquisition.TelemetryDecoded += OnTelemetryDecoded;
 
+            _alarmService.Reset();
             _heartbeatTimeoutReported = false;
             ChartClearRequested?.Invoke();
 
@@ -264,8 +346,9 @@ public sealed partial class MainViewModel : ObservableObject
 
         try
         {
+            var sentAt = _timeProvider.GetUtcNow();
             var result = await _commands.SetSamplePeriodAsync(SamplePeriodMs);
-            AddLog(Describe($"设置采样周期 {SamplePeriodMs} ms", result));
+            LogCommand(sentAt, $"设置采样周期 {SamplePeriodMs} ms", result);
         }
         catch (InvalidOperationException ex)
         {
@@ -282,13 +365,53 @@ public sealed partial class MainViewModel : ObservableObject
 
         try
         {
+            var sentAt = _timeProvider.GetUtcNow();
             var result = await _commands.SendRemoteCommandAsync(command);
-            AddLog(Describe($"遥控 {command}", result));
+            LogCommand(sentAt, $"遥控 {command}", result);
         }
         catch (InvalidOperationException ex)
         {
             AddLog($"发送失败：{ex.Message}");
         }
+    }
+
+    /// <summary>指令结果写日志并入库。</summary>
+    private void LogCommand(DateTimeOffset sentAt, string action, CommandResult result)
+    {
+        AddLog(Describe(action, result));
+        _recorder.Post(new CommandLogEntry(
+            sentAt, action, result.Sequence, result.Result?.ToString() ?? "Timeout", result.Attempts));
+    }
+
+    /// <summary>
+    /// 接收线程上调用：入库 + 阈值判定。只做入队，不碰界面。
+    /// </summary>
+    private void OnTelemetryDecoded(TelemetryPoint point)
+    {
+        _recorder.Post(point);
+        foreach (var alarm in _alarmService.Evaluate(point))
+        {
+            _recorder.Post(alarm);
+            _thresholdAlarmQueue.Enqueue(alarm);
+        }
+    }
+
+    private void ShowAlarm(AlarmEvent alarm)
+    {
+        Alarms.Insert(0, new AlarmItem(alarm));
+        while (Alarms.Count > MaxAlarmLines)
+        {
+            Alarms.RemoveAt(Alarms.Count - 1);
+        }
+
+        AddLog($"{(alarm.Recovered ? "恢复" : "告警")}[{alarm.Code:X2}] {alarm.Message}");
+    }
+
+    /// <summary>上位机自己判定的告警（如心跳超时）：入库并显示。</summary>
+    private void RaiseLocalAlarm(AlarmEvent alarm)
+    {
+        _recorder.Post(alarm);
+        ShowAlarm(alarm);
     }
 
     private static string Describe(string action, CommandResult result) => result.TimedOut
@@ -343,9 +466,16 @@ public sealed partial class MainViewModel : ObservableObject
             UpdateLatest(_batch[^1]);
         }
 
-        while (_acquisition.Alarms.TryRead(out var alarm))
+        // 下位机上报的告警：入库并显示。
+        while (_acquisition.Alarms.TryRead(out var deviceAlarm))
         {
-            AddLog($"告警[{alarm.Code:X2}] {alarm.Message}");
+            RaiseLocalAlarm(deviceAlarm);
+        }
+
+        // 阈值告警：接收线程上已入库，这里只显示。
+        while (_thresholdAlarmQueue.TryDequeue(out var thresholdAlarm))
+        {
+            ShowAlarm(thresholdAlarm);
         }
 
         DrainRawFrames();
@@ -403,7 +533,8 @@ public sealed partial class MainViewModel : ObservableObject
             if (!_heartbeatTimeoutReported)
             {
                 _heartbeatTimeoutReported = true;
-                AddLog($"心跳超时：{elapsed.TotalSeconds:F1} 秒未收到下位机心跳");
+                RaiseLocalAlarm(new AlarmEvent(_timeProvider.GetUtcNow(), AlarmSource.Communication, HeartbeatTimeoutCode,
+                    $"心跳超时：{elapsed.TotalSeconds:F1} 秒未收到下位机心跳"));
 
                 // TCP 半开连接（对端掉电、网线拔掉）读不到 0 字节，靠心跳超时主动断开触发重连。
                 if (_transport is TcpTransport tcp)
@@ -412,9 +543,11 @@ public sealed partial class MainViewModel : ObservableObject
                 }
             }
         }
-        else if (IsHeartbeatOk)
+        else if (IsHeartbeatOk && _heartbeatTimeoutReported)
         {
             _heartbeatTimeoutReported = false;
+            RaiseLocalAlarm(new AlarmEvent(_timeProvider.GetUtcNow(), AlarmSource.Communication, HeartbeatTimeoutCode,
+                "心跳已恢复", Recovered: true));
         }
     }
 
@@ -438,7 +571,22 @@ public sealed partial class MainViewModel : ObservableObject
             $"收到 {stats.FramesReceived} 帧，丢失 {stats.FramesLost}，收包率 {stats.ReceiveRate:P2}\n" +
             $"CRC 错误 {stats.CrcErrors}，丢弃字节 {stats.DiscardedBytes}\n" +
             $"上次心跳 {heartbeat}";
+
+        var error = _recorder.LastError is { } e ? $"\n写库错误：{e}" : string.Empty;
+        RecorderText = $"已写入 {_recorder.Written} 条，待写 {_recorder.Pending}，丢弃 {_recorder.Dropped}{error}";
+
+        var active = _alarmService.ActiveAlarmCodes;
+        ActiveAlarmText = active.Count == 0 ? "无" : string.Join("、", active.Select(DescribeAlarmCode));
     }
+
+    private static string DescribeAlarmCode(byte code) => code switch
+    {
+        AlarmService.TemperatureHighCode => "温度过高",
+        AlarmService.VoltageLowCode => "电压过低",
+        AlarmService.CurrentHighCode => "电流过大",
+        AlarmService.AttitudeOverCode => "姿态超限",
+        _ => $"0x{code:X2}",
+    };
 
     private void AddLog(string message)
     {

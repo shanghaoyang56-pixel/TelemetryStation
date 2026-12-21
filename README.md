@@ -16,6 +16,9 @@
 - 状态指示灯：链路、心跳、载荷、加热器、低电压、姿态异常
 - 原始帧 Hex 面板：收发方向、命令字、完整字节，可隐藏心跳帧
 - 双向心跳：每秒下发一次；3 秒未收到下位机心跳判定链路异常，TCP 下主动断开触发重连（应对对端掉电等半开连接）
+- 数据存储：SQLite（WAL 模式），后台服务每 500 ms 或满 200 条批量写一次事务；接收线程只入队不阻塞；数据库不可用时只停用记录，采集照常；退出时等队列写完再关闭
+- 阈值告警：温度、电压、电流、姿态四条规则，连续 N 点越限才触发（防噪声），恢复需超过回差（防抖动），告警和恢复各报一次；阈值可在界面上修改
+- 历史回放：按时间段查询，整段曲线显示（数据量大时数据库端等间隔抽稀），附统计、告警记录、指令记录；导出 CSV（UTF-8 BOM，Excel 直接打开）
 - 模拟下位机：正弦波 + 噪声生成数据，支持故障注入
 
 ## 项目结构
@@ -30,10 +33,13 @@ TelemetryStation/
 │   ├── TelemetryStation.App/           # WPF 界面（MVVM）
 │   └── TelemetryStation.Simulator/     # 模拟下位机（控制台）
 └── tests/
-    └── TelemetryStation.Protocol.Tests/# xUnit 单元测试
+    ├── TelemetryStation.Protocol.Tests/       # 协议层单元测试
+    └── TelemetryStation.Infrastructure.Tests/ # 告警规则、SQLite、批量写库、CSV 测试
 ```
 
 依赖方向：App → Infrastructure → Protocol → Core。Protocol 和 Core 不引用任何 UI 或 IO 库，可以独立做单元测试。
+
+数据库和日志位置：`%LocalAppData%\TelemetryStation\`（`telemetry.db`、`logs/`）。
 
 ## 技术栈
 
@@ -44,6 +50,7 @@ TelemetryStation/
 | 依赖注入 / 日志 | Microsoft.Extensions.Hosting + Serilog |
 | 通信 | System.IO.Ports、System.Net.Sockets |
 | 曲线 | ScottPlot.WPF |
+| 存储 | SQLite（Microsoft.Data.Sqlite + Dapper） |
 | 测试 | xUnit |
 
 ## 快速开始
@@ -72,7 +79,7 @@ dotnet run --project src/TelemetryStation.Simulator -- --tcp 9000 --drop 0.05 --
 - [x] 阶段 2：模拟下位机（串口 / TCP，故障注入）
 - [x] 阶段 3：通信层 + 采集服务 + 指令服务（基础版）
 - [x] 阶段 4：WPF 界面完善（ScottPlot 实时曲线、状态指示灯、Hex 日志、心跳检测）
-- [ ] 阶段 5：SQLite 存储、阈值告警、历史回放与 CSV 导出
+- [x] 阶段 5：SQLite 存储、阈值告警、历史回放与 CSV 导出
 - [ ] 阶段 6：Modbus TCP 接入、一键切换传输方式、打包发布
 
 ## License

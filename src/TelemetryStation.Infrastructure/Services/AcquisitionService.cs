@@ -52,6 +52,12 @@ public sealed class AcquisitionService : IDisposable
     /// <summary>每收到一个通过校验的帧时触发（在接收线程上），用于原始帧 Hex 显示。</summary>
     public event Action<Frame>? FrameReceived;
 
+    /// <summary>
+    /// 每解码出一个遥测点时触发（在接收线程上），用于写库和阈值告警。
+    /// 订阅方只能做入队这类轻量操作，不能阻塞接收线程。
+    /// </summary>
+    public event Action<TelemetryPoint>? TelemetryDecoded;
+
     /// <summary>距上次收到心跳的时间；从未收到则为 null。</summary>
     public TimeSpan? SinceLastHeartbeat =>
         Interlocked.Read(ref _lastHeartbeatTimestamp) is var ts and not 0 ? _timeProvider.GetElapsedTime(ts) : null;
@@ -135,6 +141,7 @@ public sealed class AcquisitionService : IDisposable
             {
                 var point = TelemetryPayload.Decode(frame.Payload).ToPoint(frame.Sequence, now);
                 _telemetry.Writer.TryWrite(point);
+                TelemetryDecoded?.Invoke(point);
                 break;
             }
 

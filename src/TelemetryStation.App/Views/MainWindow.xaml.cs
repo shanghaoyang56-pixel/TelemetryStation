@@ -19,6 +19,7 @@ public partial class MainWindow : Window
         _viewModel.ChartClearRequested += ChartView.Clear;
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
         ChartView.WindowSeconds = _viewModel.ChartWindowSeconds;
+        _viewModel.History.HistoryLoaded += HistoryChart.LoadHistory;
 
         // 原始帧列表自动滚到最新一行。
         ((INotifyCollectionChanged)RawFrameList.Items).CollectionChanged += (_, e) =>

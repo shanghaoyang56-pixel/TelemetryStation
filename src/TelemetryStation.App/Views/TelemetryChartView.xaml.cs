@@ -29,6 +29,7 @@ public partial class TelemetryChartView : UserControl
 
     private DateTimeOffset? _origin;
     private double _windowSeconds = 60;
+    private bool _isHistoryMode;
 
     public TelemetryChartView()
     {
@@ -48,6 +49,53 @@ public partial class TelemetryChartView : UserControl
         AttitudePlot.Plot.ShowLegend(Alignment.UpperLeft);
 
         ApplyWindow();
+    }
+
+    /// <summary>
+    /// 历史模式：横轴用真实日期时间，整段显示（不滑动），数据由 LoadHistory 一次性加载。
+    /// 在 XAML 里设置，如 &lt;views:TelemetryChartView IsHistoryMode="True" /&gt;。
+    /// </summary>
+    public bool IsHistoryMode
+    {
+        get => _isHistoryMode;
+        set
+        {
+            _isHistoryMode = value;
+            foreach (var (control, _) in _plots)
+            {
+                if (value)
+                {
+                    control.Plot.Axes.DateTimeTicksBottom();
+                    control.Plot.XLabel("时间", 12);
+                }
+            }
+
+            ApplyWindow();
+            RefreshAll();
+        }
+    }
+
+    /// <summary>历史模式下加载一段数据，替换掉原有曲线。</summary>
+    public void LoadHistory(IReadOnlyList<TelemetryPoint> points)
+    {
+        Clear();
+        foreach (var p in points)
+        {
+            var x = p.ReceivedAt.LocalDateTime.ToOADate();
+            _temperature.Add(x, p.TemperatureC);
+            _voltage.Add(x, p.VoltageMv);
+            _current.Add(x, p.CurrentMa);
+            _roll.Add(x, p.RollDeg);
+            _pitch.Add(x, p.PitchDeg);
+            _yaw.Add(x, p.YawDeg);
+        }
+
+        foreach (var (control, _) in _plots)
+        {
+            control.Plot.Axes.AutoScale();
+        }
+
+        RefreshAll();
     }
 
     /// <summary>横轴显示的时间窗口（秒）。</summary>
@@ -124,6 +172,17 @@ public partial class TelemetryChartView : UserControl
 
     private void ApplyWindow()
     {
+        if (_isHistoryMode)
+        {
+            // 历史数据是静态的：加载时自动缩放一次，之后交给用户自由缩放平移。
+            foreach (var s in _plots.SelectMany(p => p.Series))
+            {
+                s.ManageAxisLimits = false;
+            }
+
+            return;
+        }
+
         foreach (var (_, series) in _plots)
         {
             // 同一张图里只让第一条曲线管理坐标轴，避免几条曲线互相抢。
