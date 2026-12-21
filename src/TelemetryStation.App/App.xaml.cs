@@ -9,6 +9,7 @@ using TelemetryStation.App.ViewModels;
 using TelemetryStation.App.Views;
 using TelemetryStation.Core.Abstractions;
 using TelemetryStation.Infrastructure.Services;
+using TelemetryStation.Infrastructure.Sources;
 using TelemetryStation.Infrastructure.Storage;
 
 namespace TelemetryStation.App;
@@ -46,6 +47,7 @@ public partial class App : Application
                 services.AddHostedService(sp => sp.GetRequiredService<TelemetryRecorder>());
 
                 services.AddSingleton<AlarmService>();
+                services.AddSingleton<TelemetrySourceFactory>();
                 services.AddSingleton<IFileDialogService, FileDialogService>();
 
                 services.AddSingleton<HistoryViewModel>();

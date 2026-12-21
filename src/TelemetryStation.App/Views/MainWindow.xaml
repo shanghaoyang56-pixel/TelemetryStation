@@ -6,11 +6,14 @@
         xmlns:vm="clr-namespace:TelemetryStation.App.ViewModels"
         xmlns:views="clr-namespace:TelemetryStation.App.Views"
         xmlns:controls="clr-namespace:TelemetryStation.App.Controls"
+        xmlns:converters="clr-namespace:TelemetryStation.App.Converters"
         mc:Ignorable="d"
         d:DataContext="{d:DesignInstance Type=vm:MainViewModel}"
         Title="TelemetryStation 遥测地面站" Height="860" Width="1400">
     <Window.Resources>
         <SolidColorBrush x:Key="AlarmBrush" Color="#E5484D" />
+        <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
+        <converters:InverseBoolToVisibilityConverter x:Key="InverseBoolToVisibility" />
 
         <!-- 告警列表：未恢复的标红，恢复的标绿 -->
         <Style x:Key="AlarmRowStyle" TargetType="ListViewItem">
@@ -35,29 +38,62 @@
                 <GroupBox Header="连接">
                     <StackPanel>
                         <StackPanel Orientation="Horizontal">
-                            <RadioButton Content="串口" IsChecked="{Binding UseSerial}" Margin="0,0,12,0" />
-                            <RadioButton Content="TCP" IsChecked="{Binding UseTcp}" />
+                            <RadioButton Content="串口" IsChecked="{Binding IsSerialSelected}" Margin="0,0,12,0" />
+                            <RadioButton Content="TCP" IsChecked="{Binding IsTcpSelected}" Margin="0,0,12,0" />
+                            <RadioButton Content="Modbus TCP" IsChecked="{Binding IsModbusSelected}" />
                         </StackPanel>
+                        <TextBlock Text="连接中切换会自动断开并用新方式重连" Foreground="#888" FontSize="11" Margin="0,2,0,0" />
 
                         <Grid Margin="0,6,0,0">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="70" />
+                                <ColumnDefinition Width="80" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <Grid.RowDefinitions>
-                                <RowDefinition />
-                                <RowDefinition />
-                                <RowDefinition />
-                                <RowDefinition />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
-                            <TextBlock Text="串口" VerticalAlignment="Center" />
-                            <ComboBox Grid.Column="1" ItemsSource="{Binding PortNames}" SelectedItem="{Binding SelectedPort}" Margin="0,2" />
-                            <TextBlock Grid.Row="1" Text="波特率" VerticalAlignment="Center" />
-                            <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding BaudRate}" Margin="0,2" />
-                            <TextBlock Grid.Row="2" Text="主机" VerticalAlignment="Center" />
-                            <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding TcpHost}" Margin="0,2" />
-                            <TextBlock Grid.Row="3" Text="端口" VerticalAlignment="Center" />
-                            <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding TcpPort}" Margin="0,2" />
+
+                            <!-- 串口 -->
+                            <TextBlock Grid.Row="0" Text="串口" VerticalAlignment="Center"
+                                       Visibility="{Binding IsSerialSelected, Converter={StaticResource BoolToVisibility}}" />
+                            <ComboBox Grid.Row="0" Grid.Column="1" ItemsSource="{Binding PortNames}" SelectedItem="{Binding SelectedPort}" Margin="0,2"
+                                      Visibility="{Binding IsSerialSelected, Converter={StaticResource BoolToVisibility}}" />
+                            <TextBlock Grid.Row="1" Text="波特率" VerticalAlignment="Center"
+                                       Visibility="{Binding IsSerialSelected, Converter={StaticResource BoolToVisibility}}" />
+                            <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding BaudRate}" Margin="0,2"
+                                     Visibility="{Binding IsSerialSelected, Converter={StaticResource BoolToVisibility}}" />
+
+                            <!-- TCP / Modbus 共用主机 -->
+                            <TextBlock Grid.Row="2" Text="主机" VerticalAlignment="Center"
+                                       Visibility="{Binding IsSerialSelected, Converter={StaticResource InverseBoolToVisibility}}" />
+                            <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding TcpHost}" Margin="0,2"
+                                     Visibility="{Binding IsSerialSelected, Converter={StaticResource InverseBoolToVisibility}}" />
+
+                            <!-- TCP -->
+                            <TextBlock Grid.Row="3" Text="端口" VerticalAlignment="Center"
+                                       Visibility="{Binding IsTcpSelected, Converter={StaticResource BoolToVisibility}}" />
+                            <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding TcpPort}" Margin="0,2"
+                                     Visibility="{Binding IsTcpSelected, Converter={StaticResource BoolToVisibility}}" />
+
+                            <!-- Modbus TCP -->
+                            <TextBlock Grid.Row="4" Text="端口" VerticalAlignment="Center"
+                                       Visibility="{Binding IsModbusSelected, Converter={StaticResource BoolToVisibility}}" />
+                            <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding ModbusPort}" Margin="0,2"
+                                     Visibility="{Binding IsModbusSelected, Converter={StaticResource BoolToVisibility}}" />
+                            <TextBlock Grid.Row="5" Text="从站地址" VerticalAlignment="Center"
+                                       Visibility="{Binding IsModbusSelected, Converter={StaticResource BoolToVisibility}}" />
+                            <TextBox Grid.Row="5" Grid.Column="1" Text="{Binding ModbusUnitId}" Margin="0,2"
+                                     Visibility="{Binding IsModbusSelected, Converter={StaticResource BoolToVisibility}}" />
+                            <TextBlock Grid.Row="6" Text="轮询(ms)" VerticalAlignment="Center"
+                                       Visibility="{Binding IsModbusSelected, Converter={StaticResource BoolToVisibility}}" />
+                            <TextBox Grid.Row="6" Grid.Column="1" Text="{Binding ModbusPollMs}" Margin="0,2"
+                                     Visibility="{Binding IsModbusSelected, Converter={StaticResource BoolToVisibility}}" />
                         </Grid>
 
                         <StackPanel Orientation="Horizontal">
@@ -65,7 +101,7 @@
                             <Button Content="连接" Command="{Binding ConnectCommand}" />
                             <Button Content="断开" Command="{Binding DisconnectCommand}" />
                         </StackPanel>
-                        <TextBlock Text="{Binding ConnectionText}" Margin="0,6,0,0" FontWeight="SemiBold" />
+                        <TextBlock Text="{Binding ConnectionText}" Margin="0,6,0,0" FontWeight="SemiBold" TextWrapping="Wrap" />
                     </StackPanel>
                 </GroupBox>
 
@@ -73,7 +109,7 @@
                     <StackPanel>
                         <WrapPanel>
                             <controls:StatusLamp Text="链路" IsOn="{Binding IsConnected}" />
-                            <controls:StatusLamp Text="心跳" IsOn="{Binding IsHeartbeatOk}" />
+                            <controls:StatusLamp Text="心跳/轮询" IsOn="{Binding IsHeartbeatOk}" />
                             <controls:StatusLamp Text="载荷" IsOn="{Binding IsPayloadOn}" />
                             <controls:StatusLamp Text="加热器" IsOn="{Binding IsHeaterOn}" />
                             <controls:StatusLamp Text="低电压" IsOn="{Binding IsLowVoltage}" OnBrush="{StaticResource AlarmBrush}" />
@@ -197,7 +233,8 @@
                         <TabItem Header="运行日志">
                             <ListBox ItemsSource="{Binding Logs}" FontFamily="Consolas, Microsoft YaHei" />
                         </TabItem>
-                        <TabItem Header="原始帧 (Hex)">
+                        <TabItem Header="原始帧 (Hex)" IsEnabled="{Binding IsFrameProtocol}"
+                                 ToolTip="仅自定义协议（串口 / TCP）可用">
                             <DockPanel>
                                 <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,2,0,4">
                                     <CheckBox Content="记录原始帧" IsChecked="{Binding ShowRawFrames}" VerticalAlignment="Center" Margin="0,0,16,0" />

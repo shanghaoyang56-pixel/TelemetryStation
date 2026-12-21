@@ -30,16 +30,21 @@ Console.CancelKeyPress += (_, e) =>
 var random = options.Seed is { } seed ? new Random(seed) : new Random();
 void Log(string message) => Console.WriteLine($"[{DateTime.Now:HH:mm:ss.fff}] {message}");
 
+var device = new DeviceModel(options.PeriodMs, random, Log);
 Log($"模拟下位机启动：周期 {options.PeriodMs} ms，丢帧 {options.DropRate:P1}，误码 {options.CorruptRate:P1}，拆包 {(options.Split ? "开" : "关")}");
 
 try
 {
-    if (options.SerialPort is { } portName)
+    if (options.ModbusPort is { } modbusPort)
+    {
+        await new ModbusDeviceSimulator(modbusPort, device, Log).RunAsync(cts.Token);
+    }
+    else if (options.SerialPort is { } portName)
     {
         using var port = new SerialPort(portName, options.BaudRate, Parity.None, 8, StopBits.One);
         port.Open();
         Log($"已打开串口 {portName} @ {options.BaudRate}");
-        await new DeviceSimulator(port.BaseStream, options, random, Log).RunAsync(cts.Token);
+        await new DeviceSimulator(port.BaseStream, device, options, random, Log).RunAsync(cts.Token);
     }
     else
     {
@@ -53,7 +58,7 @@ try
             Log($"上位机已连接：{client.Client.RemoteEndPoint}");
             try
             {
-                await new DeviceSimulator(client.GetStream(), options, random, Log).RunAsync(cts.Token);
+                await new DeviceSimulator(client.GetStream(), device, options, random, Log).RunAsync(cts.Token);
             }
             catch (IOException ex)
             {

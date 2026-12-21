@@ -1,0 +1,52 @@
+name: Release
+
+# 推送 v 开头的标签（如 v1.0.0）时：跑测试 → 发布单文件 exe → 打包 → 创建 GitHub Release
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Test
+        run: dotnet test -c Release --verbosity normal
+
+      - name: Publish
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart('v')
+          ./scripts/publish.ps1 -Version $version
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: TelemetryStation ${{ github.ref_name }}
+          generate_release_notes: true
+          files: artifacts/*.zip
+          body: |
+            ## 下载
+
+            - `TelemetryStation-win-x64.zip`：上位机 + 模拟下位机，解压即用，不需要安装 .NET（Windows 10/11 x64）
+
+            ## 快速体验
+
+            ```powershell
+            # 1. 启动模拟下位机（三选一）
+            .\TelemetryStation.Simulator.exe --tcp 9000
+            .\TelemetryStation.Simulator.exe --modbus 5020
+            .\TelemetryStation.Simulator.exe --tcp 9000 --drop 0.02 --corrupt 0.02 --split   # 带故障注入
+
+            # 2. 打开 TelemetryStation.App.exe，选择对应的传输方式，点击连接
+            ```
+
+            数据库和日志位于 `%LocalAppData%\TelemetryStation\`。

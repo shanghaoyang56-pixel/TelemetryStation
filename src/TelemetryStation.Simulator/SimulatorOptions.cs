@@ -6,6 +6,7 @@ namespace TelemetryStation.Simulator;
 /// 命令行参数。示例：
 ///   --port COM4 --baud 115200          串口模式（配合 com0com 虚拟串口）
 ///   --tcp 9000                         TCP 服务端模式，等待上位机连接
+///   --modbus 5020                      Modbus TCP 从站模式
 ///   --period 100                       遥测周期 ms（上位机可用 0x20 指令修改）
 ///   --drop 0.01 --corrupt 0.01 --split 故障注入
 /// </summary>
@@ -16,6 +17,8 @@ public sealed record SimulatorOptions
     public int BaudRate { get; init; } = 115200;
 
     public int? TcpPort { get; init; }
+
+    public int? ModbusPort { get; init; }
 
     public int PeriodMs { get; init; } = 100;
 
@@ -42,6 +45,7 @@ public sealed record SimulatorOptions
                 "--port" => options with { SerialPort = Next() },
                 "--baud" => options with { BaudRate = int.Parse(Next(), CultureInfo.InvariantCulture) },
                 "--tcp" => options with { TcpPort = int.Parse(Next(), CultureInfo.InvariantCulture) },
+                "--modbus" => options with { ModbusPort = int.Parse(Next(), CultureInfo.InvariantCulture) },
                 "--period" => options with { PeriodMs = int.Parse(Next(), CultureInfo.InvariantCulture) },
                 "--drop" => options with { DropRate = double.Parse(Next(), CultureInfo.InvariantCulture) },
                 "--corrupt" => options with { CorruptRate = double.Parse(Next(), CultureInfo.InvariantCulture) },
@@ -52,9 +56,10 @@ public sealed record SimulatorOptions
             };
         }
 
-        if ((options.SerialPort is null) == (options.TcpPort is null))
+        var modes = new object?[] { options.SerialPort, options.TcpPort, options.ModbusPort }.Count(m => m is not null);
+        if (modes != 1)
         {
-            throw new ArgumentException("必须且只能指定 --port 或 --tcp 其中之一");
+            throw new ArgumentException("必须且只能指定 --port、--tcp、--modbus 其中之一");
         }
 
         return options;
@@ -66,6 +71,7 @@ public sealed record SimulatorOptions
         用法:
           Simulator --port COM4 [--baud 115200] [选项]
           Simulator --tcp 9000 [选项]
+          Simulator --modbus 5020 [--period <ms>]   （Modbus TCP 从站，故障注入选项不生效）
 
         选项:
           --period <ms>      遥测周期，默认 100

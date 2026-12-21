@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging;
 using TelemetryStation.Core.Abstractions;
 using TelemetryStation.Core.Models;
 using TelemetryStation.Infrastructure.Services;
+using TelemetryStation.Infrastructure.Sources;
 using TelemetryStation.Infrastructure.Storage;
 using TelemetryStation.Infrastructure.Transport;
 using TelemetryStation.Protocol;
@@ -23,10 +24,9 @@ public sealed partial class MainViewModel : ObservableObject
     private const int MaxLogLines = 500;
     private const int MaxRawFrameLines = 300;
     private const int MaxRawFramesPerTick = 50;
-    private static readonly TimeSpan HeartbeatInterval = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan HeartbeatTimeout = TimeSpan.FromSeconds(3);
 
-    private readonly ILoggerFactory _loggerFactory;
+    private readonly TelemetrySourceFactory _sourceFactory;
     private readonly TimeProvider _timeProvider;
     private readonly DispatcherTimer _uiTimer;
     private readonly ConcurrentQueue<string> _rawFrameQueue = new();
@@ -40,21 +40,19 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly ITelemetryRepository _repository;
     private readonly ConcurrentQueue<AlarmEvent> _thresholdAlarmQueue = new();
 
-    private ITransport? _transport;
-    private AcquisitionService? _acquisition;
-    private CommandService? _commands;
-    private long _lastHeartbeatSentTimestamp;
+    private ITelemetrySource? _source;
     private bool _heartbeatTimeoutReported;
+    private bool _isSwitching;
 
     public MainViewModel(
-        ILoggerFactory loggerFactory,
+        TelemetrySourceFactory sourceFactory,
         TimeProvider timeProvider,
         TelemetryRecorder recorder,
         AlarmService alarmService,
         ITelemetryRepository repository,
         HistoryViewModel history)
     {
-        _loggerFactory = loggerFactory;
+        _sourceFactory = sourceFactory;
         _timeProvider = timeProvider;
         _recorder = recorder;
         _alarmService = alarmService;
@@ -145,15 +143,89 @@ public sealed partial class MainViewModel : ObservableObject
 
     // ---------------- 连接参数 ----------------
 
+    /// <summary>当前选择的传输方式。连接中切换会自动断开并用新方式重连（一键切换）。</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(UseTcp))]
-    private bool _useSerial = true;
+    [NotifyPropertyChangedFor(nameof(IsSerialSelected), nameof(IsTcpSelected), nameof(IsModbusSelected), nameof(IsFrameProtocol))]
+    private SourceKind _selectedKind = SourceKind.Tcp;
 
-    public bool UseTcp
+    public bool IsSerialSelected
     {
-        get => !UseSerial;
-        set => UseSerial = !value;
+        get => SelectedKind == SourceKind.Serial;
+        set
+        {
+            if (value)
+            {
+                SelectedKind = SourceKind.Serial;
+            }
+        }
     }
+
+    public bool IsTcpSelected
+    {
+        get => SelectedKind == SourceKind.Tcp;
+        set
+        {
+            if (value)
+            {
+                SelectedKind = SourceKind.Tcp;
+            }
+        }
+    }
+
+    public bool IsModbusSelected
+    {
+        get => SelectedKind == SourceKind.ModbusTcp;
+        set
+        {
+            if (value)
+            {
+                SelectedKind = SourceKind.ModbusTcp;
+            }
+        }
+    }
+
+    /// <summary>自定义协议（串口 / TCP）才有原始帧和下位机心跳。</summary>
+    public bool IsFrameProtocol => SelectedKind != SourceKind.ModbusTcp;
+
+    [ObservableProperty]
+    private int _modbusPort = 5020;
+
+    [ObservableProperty]
+    private byte _modbusUnitId = 1;
+
+    [ObservableProperty]
+    private int _modbusPollMs = 50;
+
+    partial void OnSelectedKindChanged(SourceKind value)
+    {
+        if (IsOpen && !_isSwitching)
+        {
+            _ = SwitchSourceAsync(value);
+        }
+    }
+
+    /// <summary>一键切换：断开当前连接，用新的传输方式重新连接。</summary>
+    private async Task SwitchSourceAsync(SourceKind kind)
+    {
+        _isSwitching = true;
+        try
+        {
+            AddLog($"切换传输方式为 {DescribeKind(kind)}");
+            await DisconnectAsync();
+            await ConnectAsync();
+        }
+        finally
+        {
+            _isSwitching = false;
+        }
+    }
+
+    private static string DescribeKind(SourceKind kind) => kind switch
+    {
+        SourceKind.Serial => "串口",
+        SourceKind.Tcp => "TCP",
+        _ => "Modbus TCP",
+    };
 
     [ObservableProperty]
     private string? _selectedPort;
@@ -253,32 +325,39 @@ public sealed partial class MainViewModel : ObservableObject
     {
         try
         {
-            var transport = UseSerial
-                ? (ITransport)new SerialTransport(SelectedPort ?? "COM3", BaudRate, _loggerFactory.CreateLogger<SerialTransport>())
-                : new TcpTransport(TcpHost, TcpPort, _loggerFactory.CreateLogger<TcpTransport>());
-            _transport = transport;
-
-            transport.StateChanged += state => System.Windows.Application.Current.Dispatcher.BeginInvoke(() =>
+            var source = _sourceFactory.Create(new SourceSettings
             {
-                ConnectionText = $"{transport.DisplayName}：{DescribeState(state)}";
+                Kind = SelectedKind,
+                SerialPort = SelectedPort ?? "COM3",
+                BaudRate = BaudRate,
+                Host = TcpHost,
+                TcpPort = TcpPort,
+                ModbusPort = ModbusPort,
+                ModbusUnitId = ModbusUnitId,
+                ModbusPollMs = ModbusPollMs,
+            });
+            _source = source;
+
+            source.StateChanged += state => System.Windows.Application.Current.Dispatcher.BeginInvoke(() =>
+            {
+                ConnectionText = $"{source.DisplayName}：{DescribeState(state)}";
                 IsConnected = state == ConnectionState.Connected;
                 AddLog($"连接状态：{DescribeState(state)}");
             });
-
-            _acquisition = new AcquisitionService(transport, _loggerFactory.CreateLogger<AcquisitionService>(), _timeProvider);
-            _commands = new CommandService(transport, _acquisition, _loggerFactory.CreateLogger<CommandService>());
-            _acquisition.FrameReceived += frame => EnqueueRawFrame("RX", frame.Command, FrameBuilder.Build(frame));
-            _commands.FrameSent += bytes => EnqueueRawFrame("TX", (CommandCode)bytes[3], bytes);
-            _acquisition.TelemetryDecoded += OnTelemetryDecoded;
+            source.TelemetryDecoded += OnTelemetryDecoded;
+            if (source is IRawFrameSource raw)
+            {
+                raw.RawFrame += EnqueueRawFrame;
+            }
 
             _alarmService.Reset();
             _heartbeatTimeoutReported = false;
             ChartClearRequested?.Invoke();
 
-            await transport.OpenAsync();
+            await source.OpenAsync();
             IsOpen = true;
             _uiTimer.Start();
-            AddLog($"打开 {transport.DisplayName}");
+            AddLog($"打开 {source.DisplayName}");
         }
         catch (Exception ex)
         {
@@ -291,17 +370,20 @@ public sealed partial class MainViewModel : ObservableObject
     private async Task DisconnectAsync()
     {
         _uiTimer.Stop();
-        _commands?.Dispose();
-        _acquisition?.Dispose();
-        if (_transport is not null)
+        var source = _source;
+        _source = null;
+        if (source is not null)
         {
-            await _transport.DisposeAsync();
-            AddLog($"关闭 {_transport.DisplayName}");
+            source.TelemetryDecoded -= OnTelemetryDecoded;
+            if (source is IRawFrameSource raw)
+            {
+                raw.RawFrame -= EnqueueRawFrame;
+            }
+
+            await source.DisposeAsync();
+            AddLog($"关闭 {source.DisplayName}");
         }
 
-        _commands = null;
-        _acquisition = null;
-        _transport = null;
         IsOpen = false;
         IsConnected = false;
         IsHeartbeatOk = false;
@@ -309,7 +391,7 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void ResetStats() => _acquisition?.ResetStats();
+    private void ResetStats() => _source?.ResetStats();
 
     [RelayCommand]
     private void ClearChart() => ChartClearRequested?.Invoke();
@@ -339,7 +421,7 @@ public sealed partial class MainViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanUseDevice))]
     private async Task SetPeriodAsync()
     {
-        if (_commands is null)
+        if (_source is null)
         {
             return;
         }
@@ -347,10 +429,10 @@ public sealed partial class MainViewModel : ObservableObject
         try
         {
             var sentAt = _timeProvider.GetUtcNow();
-            var result = await _commands.SetSamplePeriodAsync(SamplePeriodMs);
+            var result = await _source.SetSamplePeriodAsync(SamplePeriodMs);
             LogCommand(sentAt, $"设置采样周期 {SamplePeriodMs} ms", result);
         }
-        catch (InvalidOperationException ex)
+        catch (Exception ex) when (ex is InvalidOperationException or System.IO.IOException or NModbus.SlaveException)
         {
             AddLog($"发送失败：{ex.Message}");
         }
@@ -358,7 +440,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     private async Task SendRemoteAsync(RemoteCommand command)
     {
-        if (_commands is null)
+        if (_source is null)
         {
             return;
         }
@@ -366,10 +448,10 @@ public sealed partial class MainViewModel : ObservableObject
         try
         {
             var sentAt = _timeProvider.GetUtcNow();
-            var result = await _commands.SendRemoteCommandAsync(command);
+            var result = await _source.SendRemoteCommandAsync(command);
             LogCommand(sentAt, $"遥控 {command}", result);
         }
-        catch (InvalidOperationException ex)
+        catch (Exception ex) when (ex is InvalidOperationException or System.IO.IOException or NModbus.SlaveException)
         {
             AddLog($"发送失败：{ex.Message}");
         }
@@ -445,13 +527,13 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>UI 线程上每 50 ms 执行一次：批量消费队列，刷新曲线、数值、状态灯和统计。</summary>
     private void OnUiTick()
     {
-        if (_acquisition is null)
+        if (_source is null)
         {
             return;
         }
 
         _batch.Clear();
-        while (_acquisition.Telemetry.TryRead(out var point))
+        while (_source.Telemetry.TryRead(out var point))
         {
             _batch.Add(point);
         }
@@ -467,7 +549,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         // 下位机上报的告警：入库并显示。
-        while (_acquisition.Alarms.TryRead(out var deviceAlarm))
+        while (_source.Alarms.TryRead(out var deviceAlarm))
         {
             RaiseLocalAlarm(deviceAlarm);
         }
@@ -515,17 +597,13 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
-    /// <summary>每秒向下位机发一次心跳；超过 3 秒没收到下位机心跳就判定链路异常。</summary>
+    /// <summary>
+    /// 链路存活检测：超过 3 秒没确认链路正常（自定义协议没收到心跳 / Modbus 轮询失败）就报通信告警。
+    /// 心跳的发送和 TCP 超时重连在数据源内部处理，这里只负责告警。
+    /// </summary>
     private void UpdateHeartbeat()
     {
-        if (_commands is not null && IsConnected &&
-            _timeProvider.GetElapsedTime(_lastHeartbeatSentTimestamp) >= HeartbeatInterval)
-        {
-            _lastHeartbeatSentTimestamp = _timeProvider.GetTimestamp();
-            _ = SendHeartbeatSafeAsync(_commands);
-        }
-
-        var since = _acquisition?.SinceLastHeartbeat;
+        var since = _source?.SinceLastAlive;
         IsHeartbeatOk = IsConnected && since is { } s && s < HeartbeatTimeout;
 
         if (IsConnected && since is { } elapsed && elapsed >= HeartbeatTimeout)
@@ -533,44 +611,30 @@ public sealed partial class MainViewModel : ObservableObject
             if (!_heartbeatTimeoutReported)
             {
                 _heartbeatTimeoutReported = true;
+                var what = IsFrameProtocol ? "未收到下位机心跳" : "Modbus 轮询无响应";
                 RaiseLocalAlarm(new AlarmEvent(_timeProvider.GetUtcNow(), AlarmSource.Communication, HeartbeatTimeoutCode,
-                    $"心跳超时：{elapsed.TotalSeconds:F1} 秒未收到下位机心跳"));
-
-                // TCP 半开连接（对端掉电、网线拔掉）读不到 0 字节，靠心跳超时主动断开触发重连。
-                if (_transport is TcpTransport tcp)
-                {
-                    tcp.DropConnection();
-                }
+                    $"链路超时：{elapsed.TotalSeconds:F1} 秒{what}"));
             }
         }
         else if (IsHeartbeatOk && _heartbeatTimeoutReported)
         {
             _heartbeatTimeoutReported = false;
             RaiseLocalAlarm(new AlarmEvent(_timeProvider.GetUtcNow(), AlarmSource.Communication, HeartbeatTimeoutCode,
-                "心跳已恢复", Recovered: true));
-        }
-    }
-
-    private async Task SendHeartbeatSafeAsync(CommandService commands)
-    {
-        try
-        {
-            await commands.SendHeartbeatAsync();
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or System.IO.IOException or ObjectDisposedException)
-        {
-            // 正在断开或重连，下一个周期再发。
+                "链路已恢复", Recovered: true));
         }
     }
 
     private void UpdateStats()
     {
-        var stats = _acquisition!.GetStats();
-        var heartbeat = _acquisition.SinceLastHeartbeat is { } since ? $"{since.TotalSeconds:F1} 秒前" : "无";
-        StatsText =
-            $"收到 {stats.FramesReceived} 帧，丢失 {stats.FramesLost}，收包率 {stats.ReceiveRate:P2}\n" +
-            $"CRC 错误 {stats.CrcErrors}，丢弃字节 {stats.DiscardedBytes}\n" +
-            $"上次心跳 {heartbeat}";
+        var stats = _source!.GetStats();
+        var alive = _source.SinceLastAlive is { } since ? $"{since.TotalSeconds:F1} 秒前" : "无";
+        StatsText = IsFrameProtocol
+            ? $"收到 {stats.FramesReceived} 帧，丢失 {stats.FramesLost}，收包率 {stats.ReceiveRate:P2}\n" +
+              $"CRC 错误 {stats.CrcErrors}，丢弃字节 {stats.DiscardedBytes}\n" +
+              $"上次心跳 {alive}"
+            : $"收到 {stats.FramesReceived} 个样本，漏采 {stats.FramesLost}，采集率 {stats.ReceiveRate:P2}\n" +
+              $"轮询失败 {stats.CrcErrors} 次（轮询间隔大于采样周期时会漏采）\n" +
+              $"上次轮询成功 {alive}";
 
         var error = _recorder.LastError is { } e ? $"\n写库错误：{e}" : string.Empty;
         RecorderText = $"已写入 {_recorder.Written} 条，待写 {_recorder.Pending}，丢弃 {_recorder.Dropped}{error}";
