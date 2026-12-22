@@ -1,105 +1,106 @@
 # TelemetryStation 遥测地面站上位机
 
-基于 C# / .NET 8 / WPF 的遥测数据采集与监控上位机。支持串口、TCP（自定义二进制协议）和 Modbus TCP 三种接入方式，界面一键切换；解析后实时显示、统计通信质量，并下发遥控指令。仓库内附模拟下位机，可注入丢帧、误码和拆包，用来验证解析与统计是否可靠。
+[![CI](https://github.com/shanghaoyang56-pixel/TelemetryStation/actions/workflows/ci.yml/badge.svg)](https://github.com/shanghaoyang56-pixel/TelemetryStation/actions/workflows/ci.yml)
 
-> 截图 / GIF：待补充
+C# / WPF 遥测数据采集与监控上位机。支持串口、TCP（自定义二进制协议）和 Modbus TCP 三种接入方式，实现实时监控、遥控、固件升级、原始数据录制回放、告警和历史查询。
 
-**下载**：在 [Releases](../../releases) 下载 `TelemetryStation-win-x64.zip`，解压即用，不需要安装 .NET。
+仓库自带模拟下位机，可注入丢帧、误码和拆包，不需要硬件就能完整运行。**目前只对接过模拟器，串口通道没有接过真实设备。**
+
+![实时监控](docs/images/realtime.png)
 
 ## 功能
 
-- 自定义二进制协议：`EB 90` 帧头 + 长度 + CRC-16/MODBUS，详见 [docs/protocol.md](docs/protocol.md)
-- 流式解帧：处理粘包、半包、帧头前垃圾字节、假帧头、CRC 错误和半包超时
-- 三种传输方式：串口、TCP（自定义协议），Modbus TCP（主站轮询保持寄存器、写寄存器下发指令）；统一抽象为 `ITelemetrySource`，界面一键切换，连接中切换自动重连
-- TCP 与 Modbus 断线后按指数退避自动重连
-- 采集线程与 UI 线程分离：接收线程写 `Channel` 队列，UI 每 50 ms 批量消费
-- 指令按序号匹配应答，1 秒超时重发，最多 3 次
-- 通信统计：收包率、丢包数、CRC 错误数、丢弃字节数、心跳
-- 实时曲线：温度、电压、电流、三轴姿态四宫格，滑动时间窗口可调，可暂停后缩放平移查看历史；只保留最近 10 分钟数据，长时间运行内存稳定
-- 状态指示灯：链路、心跳、载荷、加热器、低电压、姿态异常
-- 原始帧 Hex 面板：收发方向、命令字、完整字节，可隐藏心跳帧
-- 双向心跳：每秒下发一次；3 秒未收到下位机心跳判定链路异常，TCP 下主动断开触发重连（应对对端掉电等半开连接）
-- 数据存储：SQLite（WAL 模式），后台服务每 500 ms 或满 200 条批量写一次事务；接收线程只入队不阻塞；数据库不可用时只停用记录，采集照常；退出时等队列写完再关闭
-- 阈值告警：温度、电压、电流、姿态四条规则，连续 N 点越限才触发（防噪声），恢复需超过回差（防抖动），告警和恢复各报一次；阈值可在界面上修改
-- 历史回放：按时间段查询，整段曲线显示（数据量大时数据库端等间隔抽稀），附统计、告警记录、指令记录；导出 CSV（UTF-8 BOM，Excel 直接打开）
-- 模拟下位机：正弦波 + 噪声生成数据，支持自定义协议（串口 / TCP，可注入丢帧、误码、拆包）和 Modbus TCP 从站两种模式
+- **协议解析**：`EB 90` 帧头 + 长度 + CRC-16 的二进制协议，用状态机处理粘包、半包、假帧头和半包超时
+- **三种接入方式**：串口、TCP、Modbus TCP，界面一键切换；断线（包括 USB 转串口被拔掉）后按指数退避自动重连
+- **可配置的遥测参数表**：用 JSON 描述参数的位置、类型、字节序和换算，增改参数不用改代码；超出正常范围标红
+- **遥控指令**：按序号匹配应答，1 秒超时重发，最多 3 次
+- **固件升级**：分块发送、逐块确认，断线或取消后从断点继续，最后做整包 CRC-32 校验
+- **录制与回放**：录下解帧之前的原始字节，可按 0.5–50 倍速回放，重新走一遍解析、统计和告警，用于复现现场问题
+- **链路监视**：双向心跳，3 秒没有确认链路正常就报警；TCP 下主动断开重连，能发现对端掉电造成的半开连接
+- **告警**：温度、电压、电流、姿态四条规则，连续 N 点越限才触发，恢复需超过回差
+- **存储**：SQLite 后台批量写入，历史曲线、CSV 导出，自动清理过期数据
 
-## 项目结构
-
-```text
-TelemetryStation/
-├── docs/protocol.md                    # 协议说明
-├── src/
-│   ├── TelemetryStation.Core/          # 模型与接口，无外部依赖
-│   ├── TelemetryStation.Protocol/      # 组帧、解帧、CRC、负载编解码
-│   ├── TelemetryStation.Infrastructure/# 串口/TCP 传输、采集服务、指令服务
-│   ├── TelemetryStation.App/           # WPF 界面（MVVM）
-│   └── TelemetryStation.Simulator/     # 模拟下位机（控制台）
-└── tests/
-    ├── TelemetryStation.Protocol.Tests/       # 协议层单元测试
-    └── TelemetryStation.Infrastructure.Tests/ # 告警规则、SQLite、批量写库、CSV 测试
-```
-
-依赖方向：App → Infrastructure → Protocol → Core。Protocol 和 Core 不引用任何 UI 或 IO 库，可以独立做单元测试。
-
-数据库和日志位置：`%LocalAppData%\TelemetryStation\`（`telemetry.db`、`logs/`）。
-
-## 技术栈
-
-| 层面 | 选型 |
+| 遥测参数表 | 固件升级 |
 | --- | --- |
-| 运行时 | .NET 8 |
-| UI | WPF + CommunityToolkit.Mvvm |
-| 依赖注入 / 日志 | Microsoft.Extensions.Hosting + Serilog |
-| 通信 | System.IO.Ports、System.Net.Sockets、NModbus |
-| 曲线 | ScottPlot.WPF |
-| 存储 | SQLite（Microsoft.Data.Sqlite + Dapper） |
-| 测试 | xUnit |
+| ![参数](docs/images/parameters.png) | ![升级](docs/images/firmware.png) |
+| **回放录制的数据** | **历史查询** |
+| ![回放](docs/images/replay.png) | ![历史](docs/images/history.png) |
 
 ## 快速开始
 
-需要 Windows + Visual Studio 2022（或 .NET 8 SDK）。
-
-```bash
-# 运行单元测试
-dotnet test
-
-# 方式一：TCP 模拟（不需要任何额外软件）
-dotnet run --project src/TelemetryStation.Simulator -- --tcp 9000
-# 然后启动 App，选择 TCP，127.0.0.1:9000，点击连接
-
-# 方式二：虚拟串口（安装 com0com，建一对互联串口，如 COM3 ↔ COM4）
-dotnet run --project src/TelemetryStation.Simulator -- --port COM4
-# App 选择串口 COM3 连接
-
-# 方式三：Modbus TCP 从站
-dotnet run --project src/TelemetryStation.Simulator -- --modbus 5020
-# App 选择 Modbus TCP，127.0.0.1:5020，从站地址 1
-
-# 故障注入：5% 丢帧、5% 误码、拆包发送
-dotnet run --project src/TelemetryStation.Simulator -- --tcp 9000 --drop 0.05 --corrupt 0.05 --split
-```
-
-## 发布
+需要 Windows 10/11 和 [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)。
 
 ```powershell
-# 本地打包：输出 artifacts/TelemetryStation-win-x64.zip（自包含单文件 exe）
-./scripts/publish.ps1 -Version 1.0.0
+git clone https://github.com/shanghaoyang56-pixel/TelemetryStation.git
+cd TelemetryStation
 
-# 正式发布（二选一）：GitHub 网页 Actions → Release → Run workflow 填版本号；或推送标签
-git tag v1.0.0
-git push origin v1.0.0
+# 终端 1：模拟下位机，1% 丢帧
+dotnet run --project src/TelemetryStation.Simulator -- --tcp 9000 --drop 0.01
+
+# 终端 2：上位机，选 TCP，点“连接”
+dotnet run --project src/TelemetryStation.App
 ```
 
-## 开发进度
+其他玩法：
 
-- [x] 阶段 1：协议层 + 单元测试
-- [x] 阶段 2：模拟下位机（串口 / TCP，故障注入）
-- [x] 阶段 3：通信层 + 采集服务 + 指令服务（基础版）
-- [x] 阶段 4：WPF 界面完善（ScottPlot 实时曲线、状态指示灯、Hex 日志、心跳检测）
-- [x] 阶段 5：SQLite 存储、阈值告警、历史回放与 CSV 导出
-- [x] 阶段 6：Modbus TCP 接入、一键切换传输方式、打包发布（推送 `v*` 标签自动发布 Release）
+| 想试什么 | 怎么做 |
+| --- | --- |
+| 扩展参数 | 模拟器加 `--extended`；上位机“设置”里选 `docs/telemetry-extended.json`，重新连接 |
+| 误码和拆包 | 模拟器加 `--corrupt 0.05 --split`，看通信统计 |
+| Modbus TCP | 模拟器改用 `--modbus 5020`，上位机选 Modbus |
+| 串口 | 用 com0com 建一对虚拟串口，模拟器 `--port COM4`，上位机选 COM3 |
+| 固件升级 | “固件升级”页任选一个小于 4 MB 的文件；升级途中关掉模拟器再打开，观察重试（模拟器重启后接收区会清空，所以从头传） |
+| 回放 | 点“录制原始数据”，停止后把连接方式切到“回放” |
 
-## License
+## 架构
+
+```
+     ┌────────────── TelemetryStation.App (WPF, MVVM) ──────────────┐
+     │  每 50 ms 从队列批量取数据，刷新曲线、参数表和状态灯                │
+     └───────────────────────────┬──────────────────────────────────┘
+                                 │ ITelemetrySource
+     ┌──────────── TelemetryStation.Infrastructure ─────────────────┐
+     │  FrameTelemetrySource                    ModbusTelemetrySource│
+     │   ├─ AcquisitionService  解帧、解码、分发       轮询保持寄存器      │
+     │   ├─ CommandService      应答匹配、超时重发                       │
+     │   ├─ FirmwareUpdateService                                    │
+     │   └─ LinkMonitor         链路存活判定                            │
+     │  ITransport：TcpTransport / SerialTransport / ReplayTransport │
+     │  TelemetryRecorder → SQLite        AlarmService               │
+     └───────────────────────────┬──────────────────────────────────┘
+     ┌──────────── TelemetryStation.Protocol ───────────────────────┐
+     │  帧、CRC、负载编解码、参数表，不涉及 IO                             │
+     └──────────────────────────────────────────────────────────────┘
+```
+
+协议、参数表和录制文件格式见 [docs/protocol.md](docs/protocol.md)。数据库、设置、日志和录制文件在 `%LocalAppData%\TelemetryStation\`。
+
+## 几个设计点
+
+- **接收线程只入队**：曲线、写库都不在接收线程上做，界面卡顿不影响收数据。
+- **回放是一种传输方式**：`ReplayTransport` 和 TCP、串口实现同一个接口，所以解析、统计、告警的代码完全不用区分数据来自现场还是文件。回放数据不写入历史库。
+- **升级进度以下位机为准**：每次应答都带“下一个期望的偏移”，丢应答、重复块、断线、下位机重启都靠它对齐，上位机不自己猜。
+- **每条新连接重新计时**：对端连得上但不说话时会反复重连并告警，而不是只处理“说过话之后又沉默”的情况。
+- **参数表出错就报错**：字段拼错、偏移越界时拒绝加载并说明原因，不会悄悄用错误的换算显示数值。
+
+## 测试
+
+```powershell
+dotnet test
+```
+
+共 117 个测试。通信层的测试让上位机通过真实的 TCP 连接对接模拟下位机，覆盖指令重发、丢帧误码统计、断线重连、固件续传，以及录制后回放得到完全相同的数据。CI 还会在 Windows 上打开界面，自动走一遍连接、指令、告警、升级和回放，并保存截图。
+
+## 已知限制
+
+- 串口通道没有用真实硬件验证
+- 扩展参数只实时显示，不写入历史库
+- 固件升级是停等方式，速度受往返时延限制
+
+## 技术栈
+
+C# 12 / .NET 8、WPF、CommunityToolkit.Mvvm、ScottPlot、NModbus、SQLite + Dapper、Serilog、xUnit
+
+## 许可证
 
 MIT
