@@ -62,6 +62,7 @@ public partial class App : Application
                 services.AddSingleton<IFileDialogService, FileDialogService>();
 
                 services.AddSingleton<HistoryViewModel>();
+                services.AddSingleton<FirmwareViewModel>();
                 services.AddSingleton<MainViewModel>();
                 services.AddSingleton<MainWindow>();
             })

@@ -22,7 +22,7 @@ public sealed class CommandService : IDisposable
     private readonly AcquisitionService _acquisition;
     private readonly ILogger<CommandService> _logger;
     private readonly SequenceGenerator _sequence = new();
-    private readonly ConcurrentDictionary<ushort, TaskCompletionSource<AckResult>> _pending = new();
+    private readonly ConcurrentDictionary<ushort, TaskCompletionSource<object>> _pending = new();
 
     public CommandService(ITransport transport, AcquisitionService acquisition, ILogger<CommandService> logger)
     {
@@ -30,6 +30,7 @@ public sealed class CommandService : IDisposable
         _acquisition = acquisition;
         _logger = logger;
         _acquisition.AckReceived += OnAck;
+        _acquisition.FirmwareReplyReceived += OnFirmwareReply;
     }
 
     public TimeSpan Timeout { get; init; } = TimeSpan.FromSeconds(1);
@@ -56,10 +57,20 @@ public sealed class CommandService : IDisposable
 
     public async Task<CommandResult> SendAsync(CommandCode command, byte[] payload, CancellationToken ct = default)
     {
+        var (sequence, reply, attempts) = await RequestAsync(command, payload, ct);
+        return new CommandResult(sequence, reply as AckResult?, attempts);
+    }
+
+    /// <summary>发送固件升级相关的帧并等待应答，重发后仍无应答返回 null。</summary>
+    public async Task<FirmwareReplyPayload?> SendFirmwareAsync(CommandCode command, byte[] payload, CancellationToken ct = default)
+        => (await RequestAsync(command, payload, ct)).Reply as FirmwareReplyPayload;
+
+    private async Task<(ushort Sequence, object? Reply, int Attempts)> RequestAsync(CommandCode command, byte[] payload, CancellationToken ct)
+    {
         // 重发时沿用同一个序号，下位机可以据此去重。
         var sequence = _sequence.Next();
         var frame = FrameBuilder.Build(command, sequence, payload);
-        var tcs = new TaskCompletionSource<AckResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var tcs = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
         _pending[sequence] = tcs;
 
         try
@@ -70,7 +81,7 @@ public sealed class CommandService : IDisposable
                 try
                 {
                     var result = await tcs.Task.WaitAsync(Timeout, ct);
-                    return new CommandResult(sequence, result, attempt);
+                    return (sequence, result, attempt);
                 }
                 catch (TimeoutException)
                 {
@@ -78,7 +89,7 @@ public sealed class CommandService : IDisposable
                 }
             }
 
-            return new CommandResult(sequence, null, MaxAttempts);
+            return (sequence, null, MaxAttempts);
         }
         finally
         {
@@ -86,13 +97,21 @@ public sealed class CommandService : IDisposable
         }
     }
 
-    public void Dispose() => _acquisition.AckReceived -= OnAck;
-
-    private void OnAck(AckPayload ack)
+    public void Dispose()
     {
-        if (_pending.TryGetValue(ack.OriginalSequence, out var tcs))
+        _acquisition.AckReceived -= OnAck;
+        _acquisition.FirmwareReplyReceived -= OnFirmwareReply;
+    }
+
+    private void OnAck(AckPayload ack) => Complete(ack.OriginalSequence, ack.Result);
+
+    private void OnFirmwareReply(FirmwareReplyPayload reply) => Complete(reply.OriginalSequence, reply);
+
+    private void Complete(ushort sequence, object reply)
+    {
+        if (_pending.TryGetValue(sequence, out var tcs))
         {
-            tcs.TrySetResult(ack.Result);
+            tcs.TrySetResult(reply);
         }
     }
 }

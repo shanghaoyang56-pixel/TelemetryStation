@@ -17,6 +17,9 @@ public sealed class DeviceModel(int defaultPeriodMs, Random random, Action<strin
     private readonly int _defaultPeriodMs = defaultPeriodMs;
     private int _periodMs = defaultPeriodMs;
 
+    /// <summary>固件接收区，断线后保留，所以放在设备上而不是连接上。</summary>
+    public FirmwareStore Firmware { get; } = new(log);
+
     public int PeriodMs
     {
         get

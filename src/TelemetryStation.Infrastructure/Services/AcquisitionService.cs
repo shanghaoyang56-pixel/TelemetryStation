@@ -48,6 +48,9 @@ public sealed class AcquisitionService : IDisposable
     /// <summary>收到指令应答时触发（在接收线程上）。</summary>
     public event Action<AckPayload>? AckReceived;
 
+    /// <summary>收到固件升级应答时触发（在接收线程上）。</summary>
+    public event Action<FirmwareReplyPayload>? FirmwareReplyReceived;
+
     /// <summary>每收到一个通过校验的帧时触发（在接收线程上），用于原始帧 Hex 显示。</summary>
     public event Action<Frame>? FrameReceived;
 
@@ -163,6 +166,10 @@ public sealed class AcquisitionService : IDisposable
 
             case CommandCode.CommandAck:
                 AckReceived?.Invoke(AckPayload.Decode(frame.Payload));
+                break;
+
+            case CommandCode.FirmwareReply:
+                FirmwareReplyReceived?.Invoke(FirmwareReplyPayload.Decode(frame.Payload));
                 break;
 
             case CommandCode.DeviceAlarm:

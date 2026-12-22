@@ -19,11 +19,12 @@ public sealed record HeartbeatOptions
 /// <summary>
 /// 自定义二进制协议数据源：字节流传输（串口或 TCP）+ 解帧采集 + 指令下发 + 双向心跳。
 /// </summary>
-public sealed class FrameTelemetrySource : ITelemetrySource, IRawFrameSource
+public sealed class FrameTelemetrySource : ITelemetrySource, IRawFrameSource, IFirmwareTarget
 {
     private readonly ITransport _transport;
     private readonly AcquisitionService _acquisition;
     private readonly CommandService _commands;
+    private readonly FirmwareUpdateService _firmware;
     private readonly ILogger _logger;
     private readonly ITimer _heartbeatTimer;
     private readonly HeartbeatOptions _heartbeat;
@@ -39,6 +40,7 @@ public sealed class FrameTelemetrySource : ITelemetrySource, IRawFrameSource
         _logger = loggerFactory.CreateLogger<FrameTelemetrySource>();
         _acquisition = new AcquisitionService(transport, loggerFactory.CreateLogger<AcquisitionService>(), time);
         _commands = new CommandService(transport, _acquisition, loggerFactory.CreateLogger<CommandService>());
+        _firmware = new FirmwareUpdateService(_commands, () => _transport.State, loggerFactory.CreateLogger<FirmwareUpdateService>());
 
         _transport.StateChanged += OnTransportStateChanged;
         _acquisition.HeartbeatReceived += _link.MarkAlive;
@@ -90,6 +92,13 @@ public sealed class FrameTelemetrySource : ITelemetrySource, IRawFrameSource
 
     public Task<CommandResult> SetSamplePeriodAsync(ushort periodMs, CancellationToken cancellationToken = default)
         => _commands.SetSamplePeriodAsync(periodMs, cancellationToken);
+
+    public Task<string?> QueryFirmwareVersionAsync(CancellationToken cancellationToken = default)
+        => _firmware.QueryFirmwareVersionAsync(cancellationToken);
+
+    public Task<string> UpdateFirmwareAsync(FirmwareImage image, IProgress<FirmwareProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+        => _firmware.UpdateFirmwareAsync(image, progress, cancellationToken);
 
     public async ValueTask DisposeAsync()
     {

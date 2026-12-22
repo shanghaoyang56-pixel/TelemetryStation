@@ -43,9 +43,11 @@ public partial class TelemetryChartView : UserControl
         (_roll, _pitch, _yaw) = (attitude[0], attitude[1], attitude[2]);
 
         // 偏航角范围 ±180°，比滚转、俯仰大得多，放到右侧坐标轴。
-        AttitudePlot.Plot.YLabel("滚转 / 俯仰 (°)", 12);
+        AttitudePlot.Plot.YLabel("滚转 / 俯仰", 12);
         _yaw.Axes.YAxis = AttitudePlot.Plot.Axes.Right;
-        AttitudePlot.Plot.Axes.Right.Label.Text = "偏航 (°)";
+        AttitudePlot.Plot.Axes.Right.Label.Text = "偏航";
+        AttitudePlot.Plot.Font.Set(ChartFont.Name);
+        AttitudePlot.Plot.Legend.FontName = ChartFont.Name;
         AttitudePlot.Plot.ShowLegend(Alignment.UpperLeft);
 
         ApplyWindow();
@@ -65,8 +67,12 @@ public partial class TelemetryChartView : UserControl
             {
                 if (value)
                 {
-                    control.Plot.Axes.DateTimeTicksBottom();
+                    control.Plot.Axes.Bottom.TickGenerator = new ScottPlot.TickGenerators.DateTimeAutomatic
+                    {
+                        LabelFormatter = t => t.ToString("HH:mm:ss"),
+                    };
                     control.Plot.XLabel("时间", 12);
+                    control.Plot.Font.Set(ChartFont.Name);
                 }
             }
 
@@ -152,10 +158,9 @@ public partial class TelemetryChartView : UserControl
     private DataLogger[] Setup(WpfPlot control, string title, string unit, params (string Name, Color Color)[] series)
     {
         var plot = control.Plot;
-        plot.Font.Automatic(); // 自动选择支持中文的字体
-        plot.Title(title, 13);
-        plot.YLabel(unit, 12);
+        plot.Title($"{title} ({unit})", 13);
         plot.XLabel("时间 (s)", 12);
+        plot.Font.Set(ChartFont.Name); // 要在标题、坐标轴文字都设置之后调用
 
         var loggers = series.Select(s =>
         {
@@ -166,6 +171,7 @@ public partial class TelemetryChartView : UserControl
             return logger;
         }).ToArray();
 
+        plot.HideLegend(); // 单条曲线看标题就够了
         _plots.Add((control, loggers));
         return loggers;
     }

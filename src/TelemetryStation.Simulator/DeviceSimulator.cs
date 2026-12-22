@@ -83,7 +83,7 @@ public sealed class DeviceSimulator(Stream stream, DeviceModel device, Simulator
     private async Task ReceiveLoopAsync(CancellationToken ct)
     {
         var parser = new FrameParser();
-        var buffer = new byte[1024];
+        var buffer = new byte[4096];
         while (!ct.IsCancellationRequested)
         {
             var read = await stream.ReadAsync(buffer, ct);
@@ -95,7 +95,14 @@ public sealed class DeviceSimulator(Stream stream, DeviceModel device, Simulator
 
             foreach (var frame in parser.Append(buffer.AsSpan(0, read)))
             {
-                await HandleAsync(frame, ct);
+                try
+                {
+                    await HandleAsync(frame, ct);
+                }
+                catch (ProtocolException ex)
+                {
+                    log($"忽略格式错误的帧：{ex.Message}");
+                }
             }
         }
     }
@@ -125,6 +132,22 @@ public sealed class DeviceSimulator(Stream stream, DeviceModel device, Simulator
                 break;
             }
 
+            case CommandCode.FirmwareQuery:
+                await SendFirmwareReplyAsync(device.Firmware.Query(frame.Sequence), ct);
+                break;
+
+            case CommandCode.FirmwareBegin:
+                await SendFirmwareReplyAsync(device.Firmware.Begin(frame.Sequence, FirmwareBeginPayload.Decode(frame.Payload)), ct);
+                break;
+
+            case CommandCode.FirmwareData:
+                await SendFirmwareReplyAsync(device.Firmware.Write(frame.Sequence, FirmwareDataPayload.Decode(frame.Payload)), ct);
+                break;
+
+            case CommandCode.FirmwareEnd:
+                await SendFirmwareReplyAsync(device.Firmware.End(frame.Sequence), ct);
+                break;
+
             default:
                 await SendAckAsync(frame.Sequence, AckResult.UnknownCommand, ct);
                 break;
@@ -133,6 +156,10 @@ public sealed class DeviceSimulator(Stream stream, DeviceModel device, Simulator
 
     private Task SendAckAsync(ushort originalSequence, AckResult result, CancellationToken ct)
         => SendAsync(CommandCode.CommandAck, new AckPayload(originalSequence, result).Encode(), withFaults: false, ct);
+
+    /// <summary>升级应答也参与故障注入，用来验证上位机的重发和去重。</summary>
+    private Task SendFirmwareReplyAsync(FirmwareReplyPayload reply, CancellationToken ct)
+        => SendAsync(CommandCode.FirmwareReply, reply.Encode(), withFaults: true, ct);
 
     private async Task SendAsync(CommandCode command, byte[] payload, bool withFaults, CancellationToken ct)
     {

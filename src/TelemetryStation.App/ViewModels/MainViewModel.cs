@@ -52,7 +52,8 @@ public sealed partial class MainViewModel : ObservableObject
         AlarmService alarmService,
         ITelemetryRepository repository,
         SettingsStore settingsStore,
-        HistoryViewModel history)
+        HistoryViewModel history,
+        FirmwareViewModel firmware)
     {
         _sourceFactory = sourceFactory;
         _timeProvider = timeProvider;
@@ -60,6 +61,8 @@ public sealed partial class MainViewModel : ObservableObject
         _alarmService = alarmService;
         _repository = repository;
         History = history;
+        Firmware = firmware;
+        Firmware.Message += AddLog;
 
         // 直接给字段赋值，不触发"连接中切换传输方式"之类的联动逻辑。
         _settingsStore = settingsStore;
@@ -83,6 +86,9 @@ public sealed partial class MainViewModel : ObservableObject
 
     /// <summary>历史回放页的 ViewModel。</summary>
     public HistoryViewModel History { get; }
+
+    /// <summary>固件升级页的 ViewModel。</summary>
+    public FirmwareViewModel Firmware { get; }
 
     /// <summary>数据库文件位置，显示在界面上方便找到。</summary>
     public string DatabasePath =>
@@ -375,6 +381,7 @@ public sealed partial class MainViewModel : ObservableObject
 
             await source.OpenAsync();
             IsOpen = true;
+            Firmware.Target = source as IFirmwareTarget;
             _uiTimer.Start();
             AddLog($"打开 {source.DisplayName}");
             SaveSettings();
@@ -413,6 +420,7 @@ public sealed partial class MainViewModel : ObservableObject
         _uiTimer.Stop();
         var source = _source;
         _source = null;
+        Firmware.Target = null;
         if (source is not null)
         {
             source.TelemetryDecoded -= OnTelemetryDecoded;

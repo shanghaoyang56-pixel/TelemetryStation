@@ -39,6 +39,9 @@ public static class DemoRunner
             window.Tabs.SelectedIndex = 1;
             await vm.History.Last5MinutesCommand.ExecuteAsync(null);
             await CaptureAsync(window, directory, "history");
+
+            window.Tabs.SelectedIndex = 2;
+            await UpdateFirmwareAsync(window, vm, directory);
         }
         catch (Exception ex)
         {
@@ -50,6 +53,26 @@ public static class DemoRunner
         Application.Current.ShutdownMode = ShutdownMode.OnExplicitShutdown;
         window.Closed += (_, _) => Application.Current.Shutdown(exitCode);
         window.Close();
+    }
+
+    /// <summary>生成一份随机固件走完升级流程，中途截一张带进度的图。</summary>
+    private static async Task UpdateFirmwareAsync(MainWindow window, MainViewModel vm, string directory)
+    {
+        var data = new byte[1024 * 1024];
+        new Random(1).NextBytes(data);
+        var path = Path.Combine(Path.GetTempPath(), "firmware-2.1.0.bin");
+        await File.WriteAllBytesAsync(path, data);
+        vm.Firmware.SelectFile(path);
+        await vm.Firmware.QueryVersionCommand.ExecuteAsync(null);
+
+        var update = vm.Firmware.StartCommand.ExecuteAsync(null);
+        await WaitAsync(() => vm.Firmware.Percent > 5, "升级有进度", 40);
+        await CaptureAsync(window, directory, "firmware");
+        await update.WaitAsync(TimeSpan.FromSeconds(100));
+        if (vm.Firmware.DeviceVersion != "2.1.0")
+        {
+            throw new InvalidOperationException($"固件升级结果不符：{vm.Firmware.Status}");
+        }
     }
 
     private static async Task WaitAsync(Func<bool> condition, string what, int seconds = 20)
