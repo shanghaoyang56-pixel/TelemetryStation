@@ -5,7 +5,7 @@ namespace TelemetryStation.Protocol.Payloads;
 
 /// <summary>
 /// 遥测负载（命令字 0x01），固定 17 字节，小端序：
-/// 时间戳 uint32(ms) | 温度 int16(×0.1℃) | 电压 uint16(mV) | 电流 int16(mA) |
+/// 时间戳 uint32(ms) | 温度 int16(×0.1°C) | 电压 uint16(mV) | 电流 int16(mA) |
 /// 滚转/俯仰/偏航 int16(×0.01°) | 状态位 uint8。
 /// </summary>
 public readonly record struct TelemetryPayload(

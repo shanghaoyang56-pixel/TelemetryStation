@@ -16,6 +16,9 @@ public sealed record RecorderOptions
 
     /// <summary>待写队列上限，数据库跟不上时丢弃最旧的数据，保证内存不爆。</summary>
     public int MaxPending { get; init; } = 100_000;
+
+    /// <summary>多久清理一次过期数据。</summary>
+    public TimeSpan CleanupInterval { get; init; } = TimeSpan.FromHours(1);
 }
 
 /// <summary>
@@ -33,12 +36,17 @@ public sealed class TelemetryRecorder : BackgroundService
     private readonly Channel<CommandLogEntry> _commands = Channel.CreateUnbounded<CommandLogEntry>();
     private readonly TaskCompletionSource _initialized = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+    private readonly TimeProvider _time;
+    private long _nextCleanup;
+    private volatile int _retentionDays;
     private long _written;
     private long _dropped;
     private volatile bool _isRecording = true;
 
-    public TelemetryRecorder(ITelemetryRepository repository, ILogger<TelemetryRecorder> logger, RecorderOptions? options = null)
+    public TelemetryRecorder(ITelemetryRepository repository, ILogger<TelemetryRecorder> logger, RecorderOptions? options = null,
+        TimeProvider? timeProvider = null)
     {
+        _time = timeProvider ?? TimeProvider.System;
         _repository = repository;
         _logger = logger;
         _options = options ?? new RecorderOptions();
@@ -52,6 +60,17 @@ public sealed class TelemetryRecorder : BackgroundService
     {
         get => _isRecording;
         set => _isRecording = value;
+    }
+
+    /// <summary>遥测保留天数，0 表示永久保留。修改后在下一次写库时立即清理一次。</summary>
+    public int RetentionDays
+    {
+        get => _retentionDays;
+        set
+        {
+            _retentionDays = Math.Max(0, value);
+            Interlocked.Exchange(ref _nextCleanup, 0);
+        }
     }
 
     /// <summary>已写入数据库的遥测条数。</summary>
@@ -111,6 +130,7 @@ public sealed class TelemetryRecorder : BackgroundService
             {
                 await FillBatchAsync(batch, stoppingToken);
                 await FlushAsync(batch, CancellationToken.None);
+                await CleanupIfDueAsync(stoppingToken);
             }
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -197,6 +217,29 @@ public sealed class TelemetryRecorder : BackgroundService
         finally
         {
             batch.Clear();
+        }
+    }
+
+    private async Task CleanupIfDueAsync(CancellationToken ct)
+    {
+        var now = _time.GetUtcNow();
+        if (_retentionDays == 0 || now.ToUnixTimeMilliseconds() < Interlocked.Read(ref _nextCleanup))
+        {
+            return;
+        }
+
+        Interlocked.Exchange(ref _nextCleanup, (now + _options.CleanupInterval).ToUnixTimeMilliseconds());
+        try
+        {
+            var deleted = await _repository.DeleteTelemetryBeforeAsync(now.AddDays(-_retentionDays), ct);
+            if (deleted > 0)
+            {
+                _logger.LogInformation("已清理 {Count} 条超过 {Days} 天的遥测", deleted, _retentionDays);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "清理过期数据失败");
         }
     }
 

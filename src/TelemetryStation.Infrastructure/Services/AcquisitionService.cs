@@ -26,8 +26,6 @@ public sealed class AcquisitionService : IDisposable
 
     private readonly Channel<AlarmEvent> _alarms = Channel.CreateUnbounded<AlarmEvent>();
 
-    private long _lastHeartbeatTimestamp;
-
     public AcquisitionService(ITransport transport, ILogger<AcquisitionService> logger, TimeProvider? timeProvider = null)
     {
         _transport = transport;
@@ -35,6 +33,7 @@ public sealed class AcquisitionService : IDisposable
         _timeProvider = timeProvider ?? TimeProvider.System;
         _parser = new FrameParser(TimeSpan.FromMilliseconds(500), _timeProvider);
         _transport.DataReceived += OnDataReceived;
+        _transport.StateChanged += OnTransportStateChanged;
 
         // 空闲时也定期检查半包超时。
         _pollTimer = _timeProvider.CreateTimer(_ => Poll(), null, TimeSpan.FromMilliseconds(200), TimeSpan.FromMilliseconds(200));
@@ -58,9 +57,8 @@ public sealed class AcquisitionService : IDisposable
     /// </summary>
     public event Action<TelemetryPoint>? TelemetryDecoded;
 
-    /// <summary>距上次收到心跳的时间；从未收到则为 null。</summary>
-    public TimeSpan? SinceLastHeartbeat =>
-        Interlocked.Read(ref _lastHeartbeatTimestamp) is var ts and not 0 ? _timeProvider.GetElapsedTime(ts) : null;
+    /// <summary>收到下位机心跳时触发（在接收线程上）。</summary>
+    public event Action? HeartbeatReceived;
 
     public CommunicationStats GetStats()
     {
@@ -76,15 +74,29 @@ public sealed class AcquisitionService : IDisposable
         lock (_parseLock)
         {
             _frameSequence.Reset();
+            _parser.ResetStats();
         }
     }
 
     public void Dispose()
     {
         _transport.DataReceived -= OnDataReceived;
+        _transport.StateChanged -= OnTransportStateChanged;
         _pollTimer.Dispose();
         _telemetry.Writer.TryComplete();
         _alarms.Writer.TryComplete();
+    }
+
+    /// <summary>新连接是一条新的字节流，上一条连接残留的半帧不能和它拼在一起。</summary>
+    private void OnTransportStateChanged(ConnectionState state)
+    {
+        if (state == ConnectionState.Connected)
+        {
+            lock (_parseLock)
+            {
+                _parser.Reset();
+            }
+        }
     }
 
     private void OnDataReceived(ReadOnlyMemory<byte> data)
@@ -146,7 +158,7 @@ public sealed class AcquisitionService : IDisposable
             }
 
             case CommandCode.Heartbeat:
-                Interlocked.Exchange(ref _lastHeartbeatTimestamp, _timeProvider.GetTimestamp());
+                HeartbeatReceived?.Invoke();
                 break;
 
             case CommandCode.CommandAck:

@@ -107,4 +107,27 @@ public sealed class TelemetryRecorderTests : IDisposable
         var stored = await repo.QueryAsync(T0, T0.AddDays(1));
         Assert.Equal(1, Assert.Single(stored).Sequence);
     }
+
+    [Fact]
+    public async Task DeletesOnlyTelemetryOlderThanRetention()
+    {
+        var (repo, recorder) = Create(new RecorderOptions { FlushInterval = TimeSpan.FromMilliseconds(50) });
+        var now = DateTimeOffset.UtcNow;
+        await repo.InitializeAsync();
+        await repo.InsertBatchAsync(Enumerable.Range(0, 12_000)
+            .Select(i => Point(i) with { ReceivedAt = now.AddDays(-10).AddMilliseconds(i) }).ToList());
+        await repo.InsertBatchAsync([Point() with { ReceivedAt = now.AddDays(-1) }]);
+        await repo.InsertAlarmsAsync([new AlarmEvent(now.AddDays(-10), AlarmSource.Device, 1, "旧告警")]);
+
+        recorder.RetentionDays = 7;
+        await recorder.StartAsync(CancellationToken.None);
+        for (var i = 0; i < 100 && await repo.CountAsync(now.AddYears(-1), now) != 1; i++)
+        {
+            await Task.Delay(50);
+        }
+
+        await recorder.StopAsync(CancellationToken.None);
+        Assert.Equal(1, await repo.CountAsync(now.AddYears(-1), now));
+        Assert.Single(await repo.QueryAlarmsAsync(now.AddYears(-1), now));
+    }
 }

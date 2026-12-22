@@ -8,6 +8,7 @@ on:
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
 
@@ -15,11 +16,34 @@ jobs:
         with:
           dotnet-version: 8.0.x
 
-      - name: Restore
-        run: dotnet restore
-
       - name: Build
-        run: dotnet build --no-restore -c Release
+        run: dotnet build -c Release
 
       - name: Test
         run: dotnet test --no-build -c Release --verbosity normal
+
+      # 真正打开界面跑一遍：连接模拟下位机、下发指令、触发告警、查询历史，并逐页截图。
+      - name: UI smoke test
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force screenshots | Out-Null
+          $sim = Start-Process dotnet -PassThru -NoNewWindow -ArgumentList "src/TelemetryStation.Simulator/bin/Release/net8.0/TelemetryStation.Simulator.dll", "--tcp", "9000", "--drop", "0.01"
+          Start-Sleep 2
+          $exe = (Get-ChildItem src/TelemetryStation.App/bin/Release -Recurse -Filter TelemetryStation.App.exe)[0].FullName
+          $app = Start-Process $exe -PassThru -ArgumentList "--demo", "$PWD/screenshots"
+          $null = $app.Handle  # 不先取句柄，进程退出后读不到 ExitCode
+          $finished = $app.WaitForExit(180000)
+          if (-not $finished) { $app.Kill() }
+          Stop-Process -Id $sim.Id -ErrorAction SilentlyContinue
+          if (Test-Path screenshots/error.txt) { Get-Content screenshots/error.txt }
+          if (-not $finished) { throw "界面演示超时" }
+          if ($app.ExitCode -ne 0) { throw "界面演示失败，退出码 $($app.ExitCode)" }
+          Get-ChildItem screenshots
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: screenshots
+          if-no-files-found: warn

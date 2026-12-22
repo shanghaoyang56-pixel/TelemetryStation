@@ -23,6 +23,9 @@ public interface ITelemetryRepository
     /// <summary>[from, to] 内的遥测条数（不抽稀）。</summary>
     Task<long> CountAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken cancellationToken = default);
 
+    /// <summary>删除早于 cutoff 的遥测数据，返回删除条数。告警和指令记录不删。</summary>
+    Task<long> DeleteTelemetryBeforeAsync(DateTimeOffset cutoff, CancellationToken cancellationToken = default);
+
     Task InsertAlarmsAsync(IReadOnlyList<AlarmEvent> alarms, CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<AlarmEvent>> QueryAlarmsAsync(

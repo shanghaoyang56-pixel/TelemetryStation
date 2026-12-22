@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging;
 using TelemetryStation.Core.Abstractions;
 using TelemetryStation.Core.Models;
 using TelemetryStation.Infrastructure.Services;
+using TelemetryStation.Infrastructure.Settings;
 using TelemetryStation.Infrastructure.Sources;
 using TelemetryStation.Infrastructure.Storage;
 using TelemetryStation.Infrastructure.Transport;
@@ -24,7 +25,6 @@ public sealed partial class MainViewModel : ObservableObject
     private const int MaxLogLines = 500;
     private const int MaxRawFrameLines = 300;
     private const int MaxRawFramesPerTick = 50;
-    private static readonly TimeSpan HeartbeatTimeout = TimeSpan.FromSeconds(3);
 
     private readonly TelemetrySourceFactory _sourceFactory;
     private readonly TimeProvider _timeProvider;
@@ -38,6 +38,7 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly TelemetryRecorder _recorder;
     private readonly AlarmService _alarmService;
     private readonly ITelemetryRepository _repository;
+    private readonly SettingsStore _settingsStore;
     private readonly ConcurrentQueue<AlarmEvent> _thresholdAlarmQueue = new();
 
     private ITelemetrySource? _source;
@@ -50,6 +51,7 @@ public sealed partial class MainViewModel : ObservableObject
         TelemetryRecorder recorder,
         AlarmService alarmService,
         ITelemetryRepository repository,
+        SettingsStore settingsStore,
         HistoryViewModel history)
     {
         _sourceFactory = sourceFactory;
@@ -58,6 +60,17 @@ public sealed partial class MainViewModel : ObservableObject
         _alarmService = alarmService;
         _repository = repository;
         History = history;
+
+        // 直接给字段赋值，不触发"连接中切换传输方式"之类的联动逻辑。
+        _settingsStore = settingsStore;
+        var settings = settingsStore.Load();
+        var source = settings.Source;
+        (_selectedKind, _selectedPort, _baudRate, _tcpHost, _tcpPort) =
+            (source.Kind, source.SerialPort, source.BaudRate, source.Host, source.TcpPort);
+        (_modbusPort, _modbusUnitId, _modbusPollMs) = (source.ModbusPort, source.ModbusUnitId, source.ModbusPollMs);
+        _chartWindowSeconds = ChartWindowOptions.Contains(settings.ChartWindowSeconds) ? settings.ChartWindowSeconds : 60;
+        _retentionDays = recorder.RetentionDays = settings.RetentionDays;
+        alarmService.Thresholds = settings.Thresholds;
 
         var t = alarmService.Thresholds;
         (_maxTemperatureC, _minVoltageMv, _maxCurrentMa, _maxAttitudeDeg) =
@@ -104,6 +117,17 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty]
     private string _recorderText = "—";
 
+    /// <summary>遥测保留天数，0 为永久保留。</summary>
+    [ObservableProperty]
+    private int _retentionDays;
+
+    partial void OnRetentionDaysChanged(int value)
+    {
+        _recorder.RetentionDays = value;
+        SaveSettings();
+        AddLog(value > 0 ? $"遥测数据保留 {value} 天" : "遥测数据永久保留");
+    }
+
     [ObservableProperty]
     private string _activeAlarmText = "无";
 
@@ -135,7 +159,8 @@ public sealed partial class MainViewModel : ObservableObject
             MaxCurrentMa = MaxCurrentMa,
             MaxAttitudeDeg = MaxAttitudeDeg,
         };
-        AddLog($"告警阈值已更新：温度 ≤ {MaxTemperatureC} ℃，电压 ≥ {MinVoltageMv} mV，电流 ≤ {MaxCurrentMa} mA，姿态 ≤ {MaxAttitudeDeg}°");
+        AddLog($"告警阈值已更新：温度 ≤ {MaxTemperatureC} °C，电压 ≥ {MinVoltageMv} mV，电流 ≤ {MaxCurrentMa} mA，姿态 ≤ {MaxAttitudeDeg}°");
+        SaveSettings();
     }
 
     [RelayCommand]
@@ -317,7 +342,11 @@ public sealed partial class MainViewModel : ObservableObject
             PortNames.Add(name);
         }
 
-        SelectedPort ??= PortNames.FirstOrDefault();
+        // 上次用的串口不在了（设备没插）就换成第一个可用的。
+        if (SelectedPort is null || !PortNames.Contains(SelectedPort))
+        {
+            SelectedPort = PortNames.FirstOrDefault();
+        }
     }
 
     [RelayCommand(CanExecute = nameof(CanConnect))]
@@ -325,17 +354,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         try
         {
-            var source = _sourceFactory.Create(new SourceSettings
-            {
-                Kind = SelectedKind,
-                SerialPort = SelectedPort ?? "COM3",
-                BaudRate = BaudRate,
-                Host = TcpHost,
-                TcpPort = TcpPort,
-                ModbusPort = ModbusPort,
-                ModbusUnitId = ModbusUnitId,
-                ModbusPollMs = ModbusPollMs,
-            });
+            var source = _sourceFactory.Create(CurrentSource());
             _source = source;
 
             source.StateChanged += state => System.Windows.Application.Current.Dispatcher.BeginInvoke(() =>
@@ -358,6 +377,7 @@ public sealed partial class MainViewModel : ObservableObject
             IsOpen = true;
             _uiTimer.Start();
             AddLog($"打开 {source.DisplayName}");
+            SaveSettings();
         }
         catch (Exception ex)
         {
@@ -365,6 +385,27 @@ public sealed partial class MainViewModel : ObservableObject
             await DisconnectAsync();
         }
     }
+
+    private SourceSettings CurrentSource() => new()
+    {
+        Kind = SelectedKind,
+        SerialPort = SelectedPort ?? "COM3",
+        BaudRate = BaudRate,
+        Host = TcpHost,
+        TcpPort = TcpPort,
+        ModbusPort = ModbusPort,
+        ModbusUnitId = ModbusUnitId,
+        ModbusPollMs = ModbusPollMs,
+    };
+
+    /// <summary>保存连接参数、已生效的阈值和显示设置，下次启动自动恢复。</summary>
+    public void SaveSettings() => _settingsStore.Save(new AppSettings
+    {
+        Source = CurrentSource(),
+        Thresholds = _alarmService.Thresholds,
+        ChartWindowSeconds = ChartWindowSeconds,
+        RetentionDays = RetentionDays,
+    });
 
     [RelayCommand]
     private async Task DisconnectAsync()
@@ -569,7 +610,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         LatestText =
             $"序号    {latest.Sequence}\n" +
-            $"温度    {latest.TemperatureC,8:F1} ℃\n" +
+            $"温度    {latest.TemperatureC,8:F1} °C\n" +
             $"电压    {latest.VoltageMv,8} mV\n" +
             $"电流    {latest.CurrentMa,8} mA\n" +
             $"滚转    {latest.RollDeg,8:F2} °\n" +
@@ -603,20 +644,21 @@ public sealed partial class MainViewModel : ObservableObject
     /// </summary>
     private void UpdateHeartbeat()
     {
-        var since = _source?.SinceLastAlive;
-        IsHeartbeatOk = IsConnected && since is { } s && s < HeartbeatTimeout;
+        var stale = _source!.IsLinkStale;
+        IsHeartbeatOk = IsConnected && !stale && _source.SinceLastAlive is not null;
 
-        if (IsConnected && since is { } elapsed && elapsed >= HeartbeatTimeout)
+        if (stale)
         {
             if (!_heartbeatTimeoutReported)
             {
                 _heartbeatTimeoutReported = true;
                 var what = IsFrameProtocol ? "未收到下位机心跳" : "Modbus 轮询无响应";
+                var since = _source.SinceLastAlive is { } s ? $"已 {s.TotalSeconds:F1} 秒" : "连接后一直";
                 RaiseLocalAlarm(new AlarmEvent(_timeProvider.GetUtcNow(), AlarmSource.Communication, HeartbeatTimeoutCode,
-                    $"链路超时：{elapsed.TotalSeconds:F1} 秒{what}"));
+                    $"链路超时：{since}{what}"));
             }
         }
-        else if (IsHeartbeatOk && _heartbeatTimeoutReported)
+        else if (_heartbeatTimeoutReported)
         {
             _heartbeatTimeoutReported = false;
             RaiseLocalAlarm(new AlarmEvent(_timeProvider.GetUtcNow(), AlarmSource.Communication, HeartbeatTimeoutCode,

@@ -39,7 +39,7 @@ public sealed class AlarmService
         _thresholds = thresholds ?? new AlarmThresholds();
         _rules =
         [
-            new Rule(TemperatureHighCode, "温度过高", "℃", p => p.TemperatureC, IsUpperLimit: true,
+            new Rule(TemperatureHighCode, "温度过高", "°C", p => p.TemperatureC, IsUpperLimit: true,
                 t => t.MaxTemperatureC, Hysteresis: 1.0),
             new Rule(VoltageLowCode, "母线电压过低", "mV", p => p.VoltageMv, IsUpperLimit: false,
                 t => t.MinVoltageMv, Hysteresis: 50),

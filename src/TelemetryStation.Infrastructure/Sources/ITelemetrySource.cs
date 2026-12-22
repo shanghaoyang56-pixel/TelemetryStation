@@ -33,6 +33,9 @@ public interface ITelemetrySource : IAsyncDisposable
     /// </summary>
     TimeSpan? SinceLastAlive { get; }
 
+    /// <summary>打开后超过 3 秒没有确认过链路正常，界面据此报通信告警。</summary>
+    bool IsLinkStale { get; }
+
     CommunicationStats GetStats();
 
     void ResetStats();

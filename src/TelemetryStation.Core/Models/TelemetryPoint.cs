@@ -6,7 +6,7 @@ namespace TelemetryStation.Core.Models;
 /// <param name="DeviceTimestampMs">设备上电后的毫秒数。</param>
 /// <param name="ReceivedAt">上位机收到这条数据的时间。</param>
 /// <param name="Sequence">帧序号。</param>
-/// <param name="TemperatureC">温度，℃。</param>
+/// <param name="TemperatureC">温度，°C。</param>
 /// <param name="VoltageMv">母线电压，mV。</param>
 /// <param name="CurrentMa">电流，mA。</param>
 /// <param name="RollDeg">滚转角，°。</param>

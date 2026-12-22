@@ -132,6 +132,10 @@
                 <GroupBox Header="数据记录">
                     <StackPanel>
                         <CheckBox Content="记录遥测到数据库" IsChecked="{Binding IsRecording}" />
+                        <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                            <TextBlock Text="保留天数（0 为永久）" VerticalAlignment="Center" Margin="0,0,6,0" />
+                            <TextBox Text="{Binding RetentionDays}" Width="50" />
+                        </StackPanel>
                         <TextBlock Text="{Binding RecorderText}" TextWrapping="Wrap" Margin="0,4,0,0" />
                         <TextBlock Text="{Binding DatabasePath}" TextWrapping="Wrap" Foreground="#888" FontSize="11" Margin="0,4,0,0" />
                     </StackPanel>
@@ -150,7 +154,7 @@
                                 <RowDefinition />
                                 <RowDefinition />
                             </Grid.RowDefinitions>
-                            <TextBlock Text="温度上限 ℃" VerticalAlignment="Center" />
+                            <TextBlock Text="温度上限 °C" VerticalAlignment="Center" />
                             <TextBox Grid.Column="1" Text="{Binding MaxTemperatureC}" Margin="0,2" />
                             <TextBlock Grid.Row="1" Text="电压下限 mV" VerticalAlignment="Center" />
                             <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding MinVoltageMv}" Margin="0,2" />
@@ -187,7 +191,7 @@
         </ScrollViewer>
 
         <!-- 右侧：实时监控 / 历史回放 -->
-        <TabControl Grid.Column="1">
+        <TabControl x:Name="Tabs" Grid.Column="1">
             <TabItem Header="实时监控">
                 <Grid Margin="4">
                     <Grid.RowDefinitions>
@@ -212,7 +216,7 @@
 
                     <GridSplitter Grid.Row="2" HorizontalAlignment="Stretch" Background="Transparent" />
 
-                    <TabControl Grid.Row="3">
+                    <TabControl x:Name="DetailTabs" Grid.Row="3">
                         <TabItem Header="告警">
                             <DockPanel>
                                 <Button DockPanel.Dock="Top" Content="清空列表" Command="{Binding ClearAlarmsCommand}"

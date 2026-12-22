@@ -35,7 +35,7 @@ public partial class TelemetryChartView : UserControl
     {
         InitializeComponent();
 
-        _temperature = Setup(TemperaturePlot, "温度", "℃", ("温度", Colors.OrangeRed))[0];
+        _temperature = Setup(TemperaturePlot, "温度", "°C", ("温度", Colors.OrangeRed))[0];
         _voltage = Setup(VoltagePlot, "母线电压", "mV", ("电压", Colors.RoyalBlue))[0];
         _current = Setup(CurrentPlot, "电流", "mA", ("电流", Colors.SeaGreen))[0];
         var attitude = Setup(AttitudePlot, "姿态角", "°",

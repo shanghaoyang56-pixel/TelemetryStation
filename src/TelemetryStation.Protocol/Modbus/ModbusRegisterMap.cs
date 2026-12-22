@@ -10,7 +10,7 @@ namespace TelemetryStation.Protocol.Modbus;
 /// <remarks>
 /// | 地址 | 内容 | 类型 |
 /// | 0–1 | 时间戳 ms（高字在前） | uint32 |
-/// | 2 | 温度 ×0.1 ℃ | int16 |
+/// | 2 | 温度 ×0.1 °C | int16 |
 /// | 3 | 电压 mV | uint16 |
 /// | 4 | 电流 mA | int16 |
 /// | 5–7 | 滚转/俯仰/偏航 ×0.01° | int16 |

@@ -164,6 +164,29 @@ public sealed class SqliteTelemetryRepository : ITelemetryRepository
         return rows.Select(r => r.ToPoint()).ToList();
     }
 
+    public async Task<long> DeleteTelemetryBeforeAsync(DateTimeOffset cutoff, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenAsync(cancellationToken);
+        long total = 0;
+        int deleted;
+        do
+        {
+            // 分小批删除：一次删几百万行会长时间占着写锁，实时写入会被挡住。
+            // 空出来的页由 SQLite 复用，所以文件不会继续变大，不需要 VACUUM。
+            deleted = await connection.ExecuteAsync(new CommandDefinition(
+                """
+                DELETE FROM telemetry WHERE id IN
+                    (SELECT id FROM telemetry WHERE received_at < @cutoff ORDER BY received_at LIMIT 5000)
+                """,
+                new { cutoff = cutoff.ToUnixTimeMilliseconds() },
+                cancellationToken: cancellationToken));
+            total += deleted;
+        }
+        while (deleted > 0);
+
+        return total;
+    }
+
     public async Task InsertAlarmsAsync(IReadOnlyList<AlarmEvent> alarms, CancellationToken cancellationToken = default)
     {
         if (alarms.Count == 0)

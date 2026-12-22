@@ -57,13 +57,14 @@ public sealed class ModbusTelemetrySource : ITelemetrySource
     private IModbusMaster? _master;
     private ushort? _lastSequence;
     private long _pollErrors;
-    private long _lastAliveTimestamp;
+    private readonly LinkMonitor _link;
 
     public ModbusTelemetrySource(ModbusOptions options, ILogger<ModbusTelemetrySource> logger, TimeProvider? timeProvider = null)
     {
         _options = options;
         _logger = logger;
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _link = new LinkMonitor(_timeProvider, TimeSpan.FromSeconds(3));
     }
 
     public string DisplayName => $"Modbus {_options.Host}:{_options.Port} #{_options.UnitId}";
@@ -78,8 +79,9 @@ public sealed class ModbusTelemetrySource : ITelemetrySource
 
     public ChannelReader<AlarmEvent> Alarms => _alarms.Reader;
 
-    public TimeSpan? SinceLastAlive =>
-        Interlocked.Read(ref _lastAliveTimestamp) is var ts and not 0 ? _timeProvider.GetElapsedTime(ts) : null;
+    public TimeSpan? SinceLastAlive => _link.SinceLastAlive;
+
+    public bool IsLinkStale => _link.IsStale;
 
     /// <summary>Modbus 模式下 CrcErrors 表示轮询失败次数（超时、异常响应）。</summary>
     public CommunicationStats GetStats()
@@ -107,6 +109,7 @@ public sealed class ModbusTelemetrySource : ITelemetrySource
             return Task.CompletedTask;
         }
 
+        _link.OnOpened();
         _cts = new CancellationTokenSource();
         _loop = Task.Run(() => ConnectionLoopAsync(_cts.Token), CancellationToken.None);
         return Task.CompletedTask;
@@ -119,6 +122,7 @@ public sealed class ModbusTelemetrySource : ITelemetrySource
             return;
         }
 
+        _link.OnClosed();
         await _cts.CancelAsync();
         try
         {
@@ -290,7 +294,7 @@ public sealed class ModbusTelemetrySource : ITelemetrySource
                 _io.Release();
             }
 
-            Interlocked.Exchange(ref _lastAliveTimestamp, _timeProvider.GetTimestamp());
+            _link.MarkAlive();
             HandleSample(registers);
         }
     }

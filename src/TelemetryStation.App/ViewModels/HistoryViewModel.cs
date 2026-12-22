@@ -211,7 +211,7 @@ public sealed partial class HistoryViewModel : ObservableObject
 
         var alarmCount = alarms.Count(a => !a.Recovered);
         return $"共 {total} 条{sampled}，告警 {alarmCount} 次\n" +
-               $"温度 {Range(p => p.TemperatureC, "℃", "0.0")}\n" +
+               $"温度 {Range(p => p.TemperatureC, "°C", "0.0")}\n" +
                $"电压 {Range(p => p.VoltageMv, "mV", "0")}\n" +
                $"电流 {Range(p => p.CurrentMa, "mA", "0")}";
     }

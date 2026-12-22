@@ -10,7 +10,7 @@ namespace TelemetryStation.Infrastructure.Storage;
 /// </summary>
 public static class CsvExporter
 {
-    public const string Header = "接收时间,设备时间戳(ms),序号,温度(℃),电压(mV),电流(mA),滚转(°),俯仰(°),偏航(°),状态";
+    public const string Header = "接收时间,设备时间戳(ms),序号,温度(°C),电压(mV),电流(mA),滚转(°),俯仰(°),偏航(°),状态";
 
     public static async Task<int> ExportAsync(
         IEnumerable<TelemetryPoint> points, string path, CancellationToken cancellationToken = default)

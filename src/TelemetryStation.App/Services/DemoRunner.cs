@@ -1,0 +1,89 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using TelemetryStation.App.ViewModels;
+using TelemetryStation.App.Views;
+
+namespace TelemetryStation.App.Services;
+
+/// <summary>
+/// 演示模式：连上模拟下位机（TCP 9000），走一遍主要功能并截图，然后退出。
+/// 任何一步不符合预期都以非 0 退出码结束，可以当作界面冒烟测试。
+/// </summary>
+public static class DemoRunner
+{
+    public static async Task RunAsync(MainWindow window, MainViewModel vm, string directory)
+    {
+        var exitCode = 0;
+        try
+        {
+            Directory.CreateDirectory(directory);
+            await vm.ConnectCommand.ExecuteAsync(null);
+            await WaitAsync(() => vm.IsConnected && vm.IsHeartbeatOk, "连接并收到心跳");
+
+            vm.ShowRawFrames = true;
+            await vm.PayloadOnCommand.ExecuteAsync(null);
+            await WaitAsync(() => vm.IsPayloadOn, "载荷打开");
+
+            // 把温度上限调低，触发一次阈值告警。
+            vm.MaxTemperatureC = 20;
+            vm.ApplyThresholdsCommand.Execute(null);
+            await WaitAsync(() => vm.Alarms.Any(a => a.Message.Contains("温度过高")), "阈值告警");
+            await Task.Delay(TimeSpan.FromSeconds(20));
+            await CaptureAsync(window, directory, "realtime");
+
+            window.DetailTabs.SelectedIndex = 2;
+            await CaptureAsync(window, directory, "raw-frames");
+
+            window.Tabs.SelectedIndex = 1;
+            await vm.History.Last5MinutesCommand.ExecuteAsync(null);
+            await CaptureAsync(window, directory, "history");
+        }
+        catch (Exception ex)
+        {
+            await File.WriteAllTextAsync(Path.Combine(directory, "error.txt"), ex.ToString());
+            exitCode = 1;
+        }
+
+        // 走正常的关闭流程（断开连接、写完数据库），再带退出码退出。
+        Application.Current.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        window.Closed += (_, _) => Application.Current.Shutdown(exitCode);
+        window.Close();
+    }
+
+    private static async Task WaitAsync(Func<bool> condition, string what, int seconds = 20)
+    {
+        for (var i = 0; i < seconds * 10; i++)
+        {
+            if (condition())
+            {
+                return;
+            }
+
+            await Task.Delay(100);
+        }
+
+        throw new TimeoutException($"等待超时：{what}");
+    }
+
+    private static async Task CaptureAsync(Window window, string directory, string name)
+    {
+        await Task.Delay(1500); // 等界面刷新
+        var content = (FrameworkElement)window.Content;
+        var size = new Size(content.ActualWidth + 20, content.ActualHeight + 20);
+        var visual = new DrawingVisual();
+        using (var context = visual.RenderOpen())
+        {
+            context.DrawRectangle(Brushes.White, null, new Rect(size));
+            context.DrawRectangle(new VisualBrush(content) { Stretch = Stretch.None }, null, new Rect(size));
+        }
+
+        var bitmap = new RenderTargetBitmap((int)size.Width, (int)size.Height, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(visual);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        await using var stream = File.Create(Path.Combine(directory, $"{name}.png"));
+        encoder.Save(stream);
+    }
+}

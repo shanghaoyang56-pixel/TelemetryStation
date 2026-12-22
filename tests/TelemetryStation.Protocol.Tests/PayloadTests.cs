@@ -10,7 +10,7 @@ public class PayloadTests
     {
         var payload = new TelemetryPayload(
             TimestampMs: 123456,
-            TemperatureDeciC: -125,     // -12.5 ℃
+            TemperatureDeciC: -125,     // -12.5 °C
             VoltageMv: 28000,
             CurrentMa: -1500,
             RollCentiDeg: 1234,         // 12.34°

@@ -9,30 +9,39 @@ using TelemetryStation.Protocol.Payloads;
 
 namespace TelemetryStation.Infrastructure.Sources;
 
+public sealed record HeartbeatOptions
+{
+    public TimeSpan Interval { get; init; } = TimeSpan.FromSeconds(1);
+
+    public TimeSpan Timeout { get; init; } = TimeSpan.FromSeconds(3);
+}
+
 /// <summary>
 /// 自定义二进制协议数据源：字节流传输（串口或 TCP）+ 解帧采集 + 指令下发 + 双向心跳。
 /// </summary>
 public sealed class FrameTelemetrySource : ITelemetrySource, IRawFrameSource
 {
-    private static readonly TimeSpan HeartbeatInterval = TimeSpan.FromSeconds(1);
-    private static readonly TimeSpan HeartbeatTimeout = TimeSpan.FromSeconds(3);
-
     private readonly ITransport _transport;
     private readonly AcquisitionService _acquisition;
     private readonly CommandService _commands;
     private readonly ILogger _logger;
     private readonly ITimer _heartbeatTimer;
-    private int _timeoutHandled;
+    private readonly HeartbeatOptions _heartbeat;
+    private readonly LinkMonitor _link;
 
-    public FrameTelemetrySource(ITransport transport, ILoggerFactory loggerFactory, TimeProvider? timeProvider = null)
+    public FrameTelemetrySource(ITransport transport, ILoggerFactory loggerFactory, TimeProvider? timeProvider = null,
+        HeartbeatOptions? heartbeat = null)
     {
         var time = timeProvider ?? TimeProvider.System;
+        _heartbeat = heartbeat ?? new HeartbeatOptions();
+        _link = new LinkMonitor(time, _heartbeat.Timeout);
         _transport = transport;
         _logger = loggerFactory.CreateLogger<FrameTelemetrySource>();
         _acquisition = new AcquisitionService(transport, loggerFactory.CreateLogger<AcquisitionService>(), time);
         _commands = new CommandService(transport, _acquisition, loggerFactory.CreateLogger<CommandService>());
 
-        _transport.StateChanged += s => StateChanged?.Invoke(s);
+        _transport.StateChanged += OnTransportStateChanged;
+        _acquisition.HeartbeatReceived += _link.MarkAlive;
         _acquisition.TelemetryDecoded += p => TelemetryDecoded?.Invoke(p);
         _acquisition.FrameReceived += f => RawFrame?.Invoke("RX", f.Command, FrameBuilder.Build(f));
         _commands.FrameSent += b => RawFrame?.Invoke("TX", (CommandCode)b[3], b);
@@ -54,7 +63,9 @@ public sealed class FrameTelemetrySource : ITelemetrySource, IRawFrameSource
 
     public ChannelReader<AlarmEvent> Alarms => _acquisition.Alarms;
 
-    public TimeSpan? SinceLastAlive => _acquisition.SinceLastHeartbeat;
+    public TimeSpan? SinceLastAlive => _link.SinceLastAlive;
+
+    public bool IsLinkStale => _link.IsStale;
 
     public CommunicationStats GetStats() => _acquisition.GetStats();
 
@@ -63,12 +74,14 @@ public sealed class FrameTelemetrySource : ITelemetrySource, IRawFrameSource
     public async Task OpenAsync(CancellationToken cancellationToken = default)
     {
         await _transport.OpenAsync(cancellationToken);
-        _heartbeatTimer.Change(HeartbeatInterval, HeartbeatInterval);
+        _link.OnOpened();
+        _heartbeatTimer.Change(_heartbeat.Interval, _heartbeat.Interval);
     }
 
     public async Task CloseAsync()
     {
         _heartbeatTimer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        _link.OnClosed();
         await _transport.CloseAsync();
     }
 
@@ -84,6 +97,20 @@ public sealed class FrameTelemetrySource : ITelemetrySource, IRawFrameSource
         _commands.Dispose();
         _acquisition.Dispose();
         await _transport.DisposeAsync();
+    }
+
+    private void OnTransportStateChanged(ConnectionState state)
+    {
+        if (state == ConnectionState.Connected)
+        {
+            _link.OnConnected();
+        }
+        else
+        {
+            _link.OnDisconnected();
+        }
+
+        StateChanged?.Invoke(state);
     }
 
     /// <summary>
@@ -106,18 +133,12 @@ public sealed class FrameTelemetrySource : ITelemetrySource, IRawFrameSource
             // 正在断开或重连，下一个周期再发。
         }
 
-        var since = _acquisition.SinceLastHeartbeat;
-        if (since is { } s && s >= HeartbeatTimeout)
+        // 每条新连接重新计时，所以重连后对端仍不说话时会继续重试，而不是只断开一次。
+        if (_link.IsConnectionDead && _transport is TcpTransport tcp)
         {
-            if (Interlocked.Exchange(ref _timeoutHandled, 1) == 0 && _transport is TcpTransport tcp)
-            {
-                _logger.LogWarning("心跳超时 {Seconds:F1} 秒，主动断开重连", s.TotalSeconds);
-                tcp.DropConnection();
-            }
-        }
-        else if (since is not null)
-        {
-            Interlocked.Exchange(ref _timeoutHandled, 0);
+            _logger.LogWarning("超过 {Seconds:0.#} 秒没有收到下位机心跳，断开重连", _heartbeat.Timeout.TotalSeconds);
+            _link.OnDisconnected();
+            tcp.DropConnection();
         }
     }
 }

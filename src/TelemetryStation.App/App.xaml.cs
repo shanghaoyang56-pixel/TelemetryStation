@@ -9,6 +9,7 @@ using TelemetryStation.App.ViewModels;
 using TelemetryStation.App.Views;
 using TelemetryStation.Core.Abstractions;
 using TelemetryStation.Infrastructure.Services;
+using TelemetryStation.Infrastructure.Settings;
 using TelemetryStation.Infrastructure.Sources;
 using TelemetryStation.Infrastructure.Storage;
 
@@ -19,13 +20,21 @@ public partial class App : Application
     private IHost? _host;
     private bool _shutdownCompleted;
 
-    /// <summary>数据库和日志放在 %LocalAppData%\TelemetryStation 下。</summary>
-    public static string DataDirectory { get; } = Path.Combine(
+    /// <summary>数据库、设置和日志放在 %LocalAppData%\TelemetryStation 下。</summary>
+    public static string DataDirectory { get; private set; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TelemetryStation");
 
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+
+        // --demo <目录>：自动连接模拟器、走一遍主要功能并截图后退出，用于 README 图片和 CI 界面冒烟测试。
+        var demoIndex = Array.IndexOf(e.Args, "--demo");
+        var demoDirectory = demoIndex >= 0 && demoIndex + 1 < e.Args.Length ? e.Args[demoIndex + 1] : null;
+        if (demoDirectory is not null)
+        {
+            DataDirectory = Path.Combine(Path.GetTempPath(), $"TelemetryStation-demo-{Environment.ProcessId}");
+        }
 
         Log.Logger = new LoggerConfiguration()
             .MinimumLevel.Debug()
@@ -46,6 +55,8 @@ public partial class App : Application
                 services.AddSingleton<TelemetryRecorder>();
                 services.AddHostedService(sp => sp.GetRequiredService<TelemetryRecorder>());
 
+                services.AddSingleton(sp => new SettingsStore(
+                    Path.Combine(DataDirectory, "settings.json"), sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<SettingsStore>>()));
                 services.AddSingleton<AlarmService>();
                 services.AddSingleton<TelemetrySourceFactory>();
                 services.AddSingleton<IFileDialogService, FileDialogService>();
@@ -61,6 +72,11 @@ public partial class App : Application
         var window = _host.Services.GetRequiredService<MainWindow>();
         window.Closing += OnMainWindowClosing;
         window.Show();
+
+        if (demoDirectory is not null)
+        {
+            await DemoRunner.RunAsync(window, _host.Services.GetRequiredService<MainViewModel>(), demoDirectory);
+        }
     }
 
     /// <summary>
@@ -81,7 +97,9 @@ public partial class App : Application
 
         try
         {
-            await _host.Services.GetRequiredService<MainViewModel>().DisconnectCommand.ExecuteAsync(null);
+            var viewModel = _host.Services.GetRequiredService<MainViewModel>();
+            viewModel.SaveSettings();
+            await viewModel.DisconnectCommand.ExecuteAsync(null);
             await _host.StopAsync(TimeSpan.FromSeconds(10));
         }
         catch (Exception ex)

@@ -60,10 +60,18 @@ public sealed class FrameParser
     /// </summary>
     public IReadOnlyList<Frame> Poll() => Parse();
 
+    /// <summary>清空缓冲区，换到新的字节流时调用。统计不受影响。</summary>
     public void Reset()
     {
         _count = 0;
         _partialSince = null;
+    }
+
+    public void ResetStats()
+    {
+        FramesParsed = 0;
+        CrcErrors = 0;
+        DiscardedBytes = 0;
     }
 
     private List<Frame> Parse()
