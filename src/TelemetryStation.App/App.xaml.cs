@@ -41,6 +41,19 @@ public partial class App : Application
             .WriteTo.File(Path.Combine(DataDirectory, "logs", "telemetry-.log"), rollingInterval: RollingInterval.Day)
             .CreateLogger();
 
+        DispatcherUnhandledException += (_, args) =>
+        {
+            Log.Error(args.Exception, "界面未处理异常");
+            if (demoDirectory is not null)
+            {
+                File.WriteAllText(Path.Combine(demoDirectory, "error.txt"), args.Exception.ToString());
+                return; // 演示模式下直接失败，CI 才能发现问题
+            }
+
+            args.Handled = true;
+            MessageBox.Show(args.Exception.Message, "出错了", MessageBoxButton.OK, MessageBoxImage.Error);
+        };
+
         var databasePath = Path.Combine(DataDirectory, "telemetry.db");
 
         _host = Host.CreateDefaultBuilder(e.Args)
@@ -112,7 +125,9 @@ public partial class App : Application
         {
             _host.Dispose();
             _shutdownCompleted = true;
-            window.Close();
+
+            // 不能直接 Close：上面的清理可能同步完成，此时还在 Closing 事件里，再次 Close 会抛异常。
+            _ = Dispatcher.BeginInvoke(window.Close);
         }
     }
 
