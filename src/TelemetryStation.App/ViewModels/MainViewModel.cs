@@ -4,14 +4,17 @@ using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.Logging;
+using TelemetryStation.App.Services;
 using TelemetryStation.Core.Abstractions;
 using TelemetryStation.Core.Models;
 using TelemetryStation.Infrastructure.Services;
+using TelemetryStation.Infrastructure.Recording;
 using TelemetryStation.Infrastructure.Settings;
 using TelemetryStation.Infrastructure.Sources;
 using TelemetryStation.Infrastructure.Storage;
 using TelemetryStation.Infrastructure.Transport;
 using TelemetryStation.Protocol;
+using TelemetryStation.Protocol.Definitions;
 using TelemetryStation.Protocol.Payloads;
 
 namespace TelemetryStation.App.ViewModels;
@@ -39,6 +42,9 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly AlarmService _alarmService;
     private readonly ITelemetryRepository _repository;
     private readonly SettingsStore _settingsStore;
+    private readonly IFileDialogService _dialogs;
+    private ParameterSnapshot? _shownParameters;
+    private int _uiTicks;
     private readonly ConcurrentQueue<AlarmEvent> _thresholdAlarmQueue = new();
 
     private ITelemetrySource? _source;
@@ -53,8 +59,10 @@ public sealed partial class MainViewModel : ObservableObject
         ITelemetryRepository repository,
         SettingsStore settingsStore,
         HistoryViewModel history,
-        FirmwareViewModel firmware)
+        FirmwareViewModel firmware,
+        IFileDialogService dialogs)
     {
+        _dialogs = dialogs;
         _sourceFactory = sourceFactory;
         _timeProvider = timeProvider;
         _recorder = recorder;
@@ -71,6 +79,8 @@ public sealed partial class MainViewModel : ObservableObject
         (_selectedKind, _selectedPort, _baudRate, _tcpHost, _tcpPort) =
             (source.Kind, source.SerialPort, source.BaudRate, source.Host, source.TcpPort);
         (_modbusPort, _modbusUnitId, _modbusPollMs) = (source.ModbusPort, source.ModbusUnitId, source.ModbusPollMs);
+        (_replayFile, _replaySpeed) = (source.ReplayFile, source.ReplaySpeed);
+        _definitionFile = source.DefinitionFile;
         _chartWindowSeconds = ChartWindowOptions.Contains(settings.ChartWindowSeconds) ? settings.ChartWindowSeconds : 60;
         _retentionDays = recorder.RetentionDays = settings.RetentionDays;
         alarmService.Thresholds = settings.Thresholds;
@@ -176,7 +186,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     /// <summary>当前选择的传输方式。连接中切换会自动断开并用新方式重连（一键切换）。</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsSerialSelected), nameof(IsTcpSelected), nameof(IsModbusSelected), nameof(IsFrameProtocol))]
+    [NotifyPropertyChangedFor(nameof(IsSerialSelected), nameof(IsTcpSelected), nameof(IsModbusSelected), nameof(IsReplaySelected), nameof(IsNetworkSelected), nameof(IsFrameProtocol))]
     private SourceKind _selectedKind = SourceKind.Tcp;
 
     public bool IsSerialSelected
@@ -215,7 +225,21 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
-    /// <summary>自定义协议（串口 / TCP）才有原始帧和下位机心跳。</summary>
+    public bool IsReplaySelected
+    {
+        get => SelectedKind == SourceKind.Replay;
+        set
+        {
+            if (value)
+            {
+                SelectedKind = SourceKind.Replay;
+            }
+        }
+    }
+
+    public bool IsNetworkSelected => SelectedKind is SourceKind.Tcp or SourceKind.ModbusTcp;
+
+    /// <summary>自定义协议（串口 / TCP / 回放）才有原始帧和下位机心跳。</summary>
     public bool IsFrameProtocol => SelectedKind != SourceKind.ModbusTcp;
 
     [ObservableProperty]
@@ -226,6 +250,108 @@ public sealed partial class MainViewModel : ObservableObject
 
     [ObservableProperty]
     private int _modbusPollMs = 50;
+
+    // ---------------- 录制与回放 ----------------
+
+    public IReadOnlyList<double> ReplaySpeedOptions { get; } = [0.5, 1, 2, 5, 10, 50];
+
+    [ObservableProperty]
+    private string _replayFile;
+
+    [ObservableProperty]
+    private double _replaySpeed = 1;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(RecordButtonText))]
+    private bool _isCapturing;
+
+    public string RecordButtonText => IsCapturing ? "停止录制" : "录制原始数据";
+
+    /// <summary>录制文件目录。</summary>
+    public string RecordingDirectory { get; } = System.IO.Path.Combine(App.DataDirectory, "recordings");
+
+    [RelayCommand]
+    private void BrowseReplay()
+    {
+        if (_dialogs.ShowOpenFile("选择录制文件", "录制文件|*.tsrec|所有文件|*.*", RecordingDirectory) is { } path)
+        {
+            ReplayFile = path;
+        }
+    }
+
+    private bool CanCapture => IsOpen && _source is FrameTelemetrySource && SelectedKind != SourceKind.Replay;
+
+    [RelayCommand(CanExecute = nameof(CanCapture))]
+    private void ToggleCapture()
+    {
+        if (_source is not FrameTelemetrySource source)
+        {
+            return;
+        }
+
+        if (IsCapturing)
+        {
+            var bytes = source.StopRecording();
+            IsCapturing = false;
+            AddLog($"录制结束，共 {bytes / 1024.0:0.0} KB");
+            return;
+        }
+
+        try
+        {
+            var path = System.IO.Path.Combine(RecordingDirectory, $"{DateTime.Now:yyyyMMdd_HHmmss}{RecordingFile.Extension}");
+            source.StartRecording(path);
+            ReplayFile = path; // 停止后切到"回放"就能直接播放刚录的
+            IsCapturing = true;
+            AddLog($"开始录制原始数据：{path}");
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+        {
+            AddLog($"无法录制：{ex.Message}");
+        }
+    }
+
+    // ---------------- 遥测参数表 ----------------
+
+    /// <summary>参数表文件，空为内置。重新连接后生效。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DefinitionText))]
+    private string _definitionFile;
+
+    public string DefinitionText => DefinitionFile.Length == 0 ? "内置（标准遥测）" : DefinitionFile;
+
+    public ObservableCollection<ParameterRow> Parameters { get; } = [];
+
+    [RelayCommand]
+    private void BrowseDefinition()
+    {
+        if (_dialogs.ShowOpenFile("选择参数表", "参数表|*.json|所有文件|*.*") is { } path)
+        {
+            ApplyDefinition(path);
+        }
+    }
+
+    [RelayCommand]
+    private void ResetDefinition() => ApplyDefinition("");
+
+    private void ApplyDefinition(string path)
+    {
+        try
+        {
+            if (path.Length > 0)
+            {
+                TelemetryDefinition.Parse(System.IO.File.ReadAllText(path)); // 选中时就检查，不等到连接时才报错
+            }
+
+            DefinitionFile = path;
+            SaveSettings();
+            AddLog($"遥测参数表：{DefinitionText}（重新连接后生效）");
+        }
+        catch (Exception ex) when (ex is ProtocolException or System.IO.IOException or UnauthorizedAccessException)
+        {
+            AddLog($"参数表无效，未采用：{ex.Message}");
+        }
+    }
 
     partial void OnSelectedKindChanged(SourceKind value)
     {
@@ -255,6 +381,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         SourceKind.Serial => "串口",
         SourceKind.Tcp => "TCP",
+        SourceKind.Replay => "回放",
         _ => "Modbus TCP",
     };
 
@@ -333,11 +460,12 @@ public sealed partial class MainViewModel : ObservableObject
     [NotifyCanExecuteChangedFor(nameof(HeaterOffCommand))]
     [NotifyCanExecuteChangedFor(nameof(ResetDeviceCommand))]
     [NotifyCanExecuteChangedFor(nameof(SetPeriodCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ToggleCaptureCommand))]
     private bool _isOpen;
 
     private bool CanConnect => !IsOpen;
 
-    private bool CanUseDevice => IsOpen;
+    private bool CanUseDevice => IsOpen && SelectedKind != SourceKind.Replay;
 
     [RelayCommand]
     private void RefreshPorts()
@@ -381,7 +509,7 @@ public sealed partial class MainViewModel : ObservableObject
 
             await source.OpenAsync();
             IsOpen = true;
-            Firmware.Target = source as IFirmwareTarget;
+            Firmware.Target = SelectedKind == SourceKind.Replay ? null : source as IFirmwareTarget;
             _uiTimer.Start();
             AddLog($"打开 {source.DisplayName}");
             SaveSettings();
@@ -403,6 +531,9 @@ public sealed partial class MainViewModel : ObservableObject
         ModbusPort = ModbusPort,
         ModbusUnitId = ModbusUnitId,
         ModbusPollMs = ModbusPollMs,
+        ReplayFile = ReplayFile,
+        ReplaySpeed = ReplaySpeed,
+        DefinitionFile = DefinitionFile,
     };
 
     /// <summary>保存连接参数、已生效的阈值和显示设置，下次启动自动恢复。</summary>
@@ -433,6 +564,7 @@ public sealed partial class MainViewModel : ObservableObject
             AddLog($"关闭 {source.DisplayName}");
         }
 
+        IsCapturing = false;
         IsOpen = false;
         IsConnected = false;
         IsHeartbeatOk = false;
@@ -519,10 +651,20 @@ public sealed partial class MainViewModel : ObservableObject
     /// </summary>
     private void OnTelemetryDecoded(TelemetryPoint point)
     {
-        _recorder.Post(point);
+        // 回放的是历史数据，重复入库会污染历史记录。
+        var replaying = _source is null or FrameTelemetrySource { IsReplay: true };
+        if (!replaying)
+        {
+            _recorder.Post(point);
+        }
+
         foreach (var alarm in _alarmService.Evaluate(point))
         {
-            _recorder.Post(alarm);
+            if (!replaying)
+            {
+                _recorder.Post(alarm);
+            }
+
             _thresholdAlarmQueue.Enqueue(alarm);
         }
     }
@@ -541,7 +683,11 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>上位机自己判定的告警（如心跳超时）：入库并显示。</summary>
     private void RaiseLocalAlarm(AlarmEvent alarm)
     {
-        _recorder.Post(alarm);
+        if (_source is not FrameTelemetrySource { IsReplay: true })
+        {
+            _recorder.Post(alarm);
+        }
+
         ShowAlarm(alarm);
     }
 
@@ -612,6 +758,40 @@ public sealed partial class MainViewModel : ObservableObject
         DrainRawFrames();
         UpdateHeartbeat();
         UpdateStats();
+
+        // 参数表 5 Hz 刷新就够看，不必跟着 50 ms 的曲线走。
+        if (_uiTicks++ % 4 == 0)
+        {
+            UpdateParameters();
+        }
+
+        if (_source is FrameTelemetrySource { ReplayProgress: { } progress })
+        {
+            ConnectionText = $"{_source.DisplayName}：{(progress >= 1 ? "播放完毕" : $"{progress:P0}")}";
+        }
+    }
+
+    private void UpdateParameters()
+    {
+        if (_source is not IParameterSource { LatestParameters: { } snapshot } || ReferenceEquals(snapshot, _shownParameters))
+        {
+            return;
+        }
+
+        if (_shownParameters?.Definition != snapshot.Definition)
+        {
+            Parameters.Clear();
+            foreach (var definition in snapshot.Definition.Parameters)
+            {
+                Parameters.Add(new ParameterRow(definition));
+            }
+        }
+
+        _shownParameters = snapshot;
+        for (var i = 0; i < Parameters.Count; i++)
+        {
+            Parameters[i].Update(snapshot);
+        }
     }
 
     private void UpdateLatest(TelemetryPoint latest)

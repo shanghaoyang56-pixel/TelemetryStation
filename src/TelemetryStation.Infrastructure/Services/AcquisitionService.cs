@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using TelemetryStation.Core.Abstractions;
 using TelemetryStation.Core.Models;
 using TelemetryStation.Protocol;
+using TelemetryStation.Protocol.Definitions;
 using TelemetryStation.Protocol.Payloads;
 
 namespace TelemetryStation.Infrastructure.Services;
@@ -16,7 +17,9 @@ public sealed class AcquisitionService : IDisposable
     private readonly ITransport _transport;
     private readonly ILogger<AcquisitionService> _logger;
     private readonly TimeProvider _timeProvider;
+    private readonly TelemetryDefinition _definition;
     private readonly FrameParser _parser;
+    private volatile ParameterSnapshot? _latest;
     private readonly SequenceTracker _frameSequence = new();
     private readonly object _parseLock = new();
     private readonly ITimer _pollTimer;
@@ -26,8 +29,10 @@ public sealed class AcquisitionService : IDisposable
 
     private readonly Channel<AlarmEvent> _alarms = Channel.CreateUnbounded<AlarmEvent>();
 
-    public AcquisitionService(ITransport transport, ILogger<AcquisitionService> logger, TimeProvider? timeProvider = null)
+    public AcquisitionService(ITransport transport, ILogger<AcquisitionService> logger, TimeProvider? timeProvider = null,
+        TelemetryDefinition? definition = null)
     {
+        _definition = definition ?? TelemetryDefinition.Default;
         _transport = transport;
         _logger = logger;
         _timeProvider = timeProvider ?? TimeProvider.System;
@@ -41,6 +46,9 @@ public sealed class AcquisitionService : IDisposable
 
     /// <summary>遥测数据队列（换算后）。</summary>
     public ChannelReader<TelemetryPoint> Telemetry => _telemetry.Reader;
+
+    /// <summary>最近一帧遥测的全部参数。</summary>
+    public ParameterSnapshot? LatestParameters => _latest;
 
     /// <summary>设备告警队列。</summary>
     public ChannelReader<AlarmEvent> Alarms => _alarms.Reader;
@@ -154,7 +162,9 @@ public sealed class AcquisitionService : IDisposable
         {
             case CommandCode.Telemetry:
             {
-                var point = TelemetryPayload.Decode(frame.Payload).ToPoint(frame.Sequence, now);
+                var snapshot = _definition.Decode(frame.Payload);
+                _latest = snapshot;
+                var point = _definition.ToPoint(snapshot, frame.Sequence, now);
                 _telemetry.Writer.TryWrite(point);
                 TelemetryDecoded?.Invoke(point);
                 break;

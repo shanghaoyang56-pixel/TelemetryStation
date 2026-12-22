@@ -44,11 +44,12 @@
                 <StackPanel Margin="0,0,12,0">
                     <GroupBox Header="连接">
                         <StackPanel>
-                            <StackPanel Orientation="Horizontal">
-                                <RadioButton Content="串口" IsChecked="{Binding IsSerialSelected}" Margin="0,0,12,0" />
-                                <RadioButton Content="TCP" IsChecked="{Binding IsTcpSelected}" Margin="0,0,12,0" />
-                                <RadioButton Content="Modbus TCP" IsChecked="{Binding IsModbusSelected}" />
-                            </StackPanel>
+                            <WrapPanel>
+                                <RadioButton Content="串口" IsChecked="{Binding IsSerialSelected}" Margin="0,0,10,0" />
+                                <RadioButton Content="TCP" IsChecked="{Binding IsTcpSelected}" Margin="0,0,10,0" />
+                                <RadioButton Content="Modbus" IsChecked="{Binding IsModbusSelected}" Margin="0,0,10,0" />
+                                <RadioButton Content="回放" IsChecked="{Binding IsReplaySelected}" />
+                            </WrapPanel>
                             <TextBlock Text="连接中切换会自动断开并用新方式重连" Foreground="#888" FontSize="11" Margin="0,2,0,0" />
 
                             <Grid Margin="0,6,0,0">
@@ -66,6 +67,16 @@
                                     <RowDefinition Height="Auto" />
                                 </Grid.RowDefinitions>
 
+                                <!-- 回放 -->
+                                <Button Grid.Row="0" Content="选文件" Command="{Binding BrowseReplayCommand}" Padding="8,4" Margin="0,2,8,2"
+                                        Visibility="{Binding IsReplaySelected, Converter={StaticResource BoolToVisibility}}" />
+                                <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding ReplayFile}" ToolTip="{Binding ReplayFile}" Margin="0,2"
+                                         Visibility="{Binding IsReplaySelected, Converter={StaticResource BoolToVisibility}}" />
+                                <TextBlock Grid.Row="1" Text="倍速" VerticalAlignment="Center"
+                                           Visibility="{Binding IsReplaySelected, Converter={StaticResource BoolToVisibility}}" />
+                                <ComboBox Grid.Row="1" Grid.Column="1" ItemsSource="{Binding ReplaySpeedOptions}" SelectedItem="{Binding ReplaySpeed}" Margin="0,2"
+                                          Visibility="{Binding IsReplaySelected, Converter={StaticResource BoolToVisibility}}" />
+
                                 <!-- 串口 -->
                                 <TextBlock Grid.Row="0" Text="串口" VerticalAlignment="Center"
                                            Visibility="{Binding IsSerialSelected, Converter={StaticResource BoolToVisibility}}" />
@@ -78,9 +89,9 @@
 
                                 <!-- TCP / Modbus 共用主机 -->
                                 <TextBlock Grid.Row="2" Text="主机" VerticalAlignment="Center"
-                                           Visibility="{Binding IsSerialSelected, Converter={StaticResource InverseBoolToVisibility}}" />
+                                           Visibility="{Binding IsNetworkSelected, Converter={StaticResource BoolToVisibility}}" />
                                 <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding TcpHost}" Margin="0,2"
-                                         Visibility="{Binding IsSerialSelected, Converter={StaticResource InverseBoolToVisibility}}" />
+                                         Visibility="{Binding IsNetworkSelected, Converter={StaticResource BoolToVisibility}}" />
 
                                 <!-- TCP -->
                                 <TextBlock Grid.Row="3" Text="端口" VerticalAlignment="Center"
@@ -174,7 +185,9 @@
                             <TextBlock Text="时间窗口" VerticalAlignment="Center" Margin="0,0,6,0" />
                             <ComboBox ItemsSource="{Binding ChartWindowOptions}" SelectedItem="{Binding ChartWindowSeconds}" Width="70" />
                             <TextBlock Text="秒" VerticalAlignment="Center" Margin="4,0,16,0" />
-                            <Button Content="清空曲线" Command="{Binding ClearChartCommand}" Margin="0" />
+                            <Button Content="清空曲线" Command="{Binding ClearChartCommand}" />
+                            <Button Content="{Binding RecordButtonText}" Command="{Binding ToggleCaptureCommand}" Margin="0"
+                                    ToolTip="把收发的原始字节录成文件，之后可以在“回放”里复现" />
                             <TextBlock Text="提示：滚轮缩放、左键拖动平移，暂停后可查看历史" Foreground="#888" VerticalAlignment="Center" Margin="16,0,0,0" />
                         </StackPanel>
 
@@ -202,6 +215,29 @@
                                     </ListView>
                                 </DockPanel>
                             </TabItem>
+                            <TabItem Header="遥测参数" IsEnabled="{Binding IsFrameProtocol}">
+                                <DataGrid ItemsSource="{Binding Parameters}" IsReadOnly="True">
+                                    <DataGrid.RowStyle>
+                                        <Style TargetType="DataGridRow">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsOutOfRange}" Value="True">
+                                                    <Setter Property="Foreground" Value="{StaticResource BadBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </DataGrid.RowStyle>
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="参数" Width="130" Binding="{Binding Name}" />
+                                        <DataGridTextColumn Header="数值" Width="110" Binding="{Binding Value}" />
+                                        <DataGridTextColumn Header="单位" Width="60" Binding="{Binding Unit}" />
+                                        <DataGridTextColumn Header="正常范围" Width="120" Binding="{Binding Range, Mode=OneWay}" />
+                                        <DataGridTextColumn Header="原始字节" Width="120" Binding="{Binding Raw}" FontFamily="Consolas" />
+                                        <DataGridTextColumn Header="类型" Width="100" Binding="{Binding Type, Mode=OneWay}" />
+                                        <DataGridTextColumn Header="字节位置" Width="80" Binding="{Binding Location, Mode=OneWay}" />
+                                        <DataGridTextColumn Header="标识" Width="*" Binding="{Binding Key, Mode=OneWay}" />
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </TabItem>
                             <TabItem Header="运行日志">
                                 <ListBox ItemsSource="{Binding Logs}" FontFamily="Consolas, Microsoft YaHei" />
                             </TabItem>
@@ -221,7 +257,7 @@
                     </Grid>
                 </TabItem>
 
-                <TabItem Header="历史回放" DataContext="{Binding History}">
+                <TabItem Header="历史查询" DataContext="{Binding History}">
                     <Grid Margin="0,10,0,0">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
@@ -336,6 +372,17 @@
                                 </StackPanel>
                                 <TextBlock Text="{Binding RecorderText}" TextWrapping="Wrap" Margin="0,4,0,0" />
                                 <TextBlock Text="{Binding DatabasePath}" TextWrapping="Wrap" Foreground="#888" FontSize="11" Margin="0,4,0,0" />
+                            </StackPanel>
+                        </GroupBox>
+                        <GroupBox Header="遥测参数表">
+                            <StackPanel>
+                                <TextBlock Text="用 JSON 描述遥测负载里各参数的位置、类型和换算，增改参数不用改代码。重新连接后生效。"
+                                           TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" />
+                                <TextBlock Text="{Binding DefinitionText}" TextWrapping="Wrap" Margin="0,8" FontWeight="SemiBold" />
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Content="选择文件" Command="{Binding BrowseDefinitionCommand}" />
+                                    <Button Content="恢复内置" Command="{Binding ResetDefinitionCommand}" />
+                                </StackPanel>
                             </StackPanel>
                         </GroupBox>
                     </StackPanel>

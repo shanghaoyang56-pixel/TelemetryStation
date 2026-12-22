@@ -1,5 +1,7 @@
 using Microsoft.Extensions.Logging;
+using TelemetryStation.Infrastructure.Recording;
 using TelemetryStation.Infrastructure.Transport;
+using TelemetryStation.Protocol.Definitions;
 
 namespace TelemetryStation.Infrastructure.Sources;
 
@@ -13,6 +15,9 @@ public enum SourceKind
 
     /// <summary>Modbus TCP 主站，轮询保持寄存器。</summary>
     ModbusTcp,
+
+    /// <summary>回放录制的原始数据文件。</summary>
+    Replay,
 }
 
 /// <summary>连接参数：界面上填写的全部内容，按 Kind 取用其中一部分。</summary>
@@ -33,6 +38,13 @@ public sealed record SourceSettings
     public byte ModbusUnitId { get; init; } = 1;
 
     public int ModbusPollMs { get; init; } = 50;
+
+    public string ReplayFile { get; init; } = "";
+
+    public double ReplaySpeed { get; init; } = 1;
+
+    /// <summary>遥测参数表文件，空表示用内置的。只对自定义协议生效。</summary>
+    public string DefinitionFile { get; init; } = "";
 }
 
 /// <summary>
@@ -44,11 +56,13 @@ public sealed class TelemetrySourceFactory(ILoggerFactory loggerFactory, TimePro
     {
         SourceKind.Serial => new FrameTelemetrySource(
             new SerialTransport(settings.SerialPort, settings.BaudRate, loggerFactory.CreateLogger<SerialTransport>()),
-            loggerFactory, timeProvider),
+            loggerFactory, timeProvider, definition: LoadDefinition(settings)),
 
         SourceKind.Tcp => new FrameTelemetrySource(
             new TcpTransport(settings.Host, settings.TcpPort, loggerFactory.CreateLogger<TcpTransport>()),
-            loggerFactory, timeProvider),
+            loggerFactory, timeProvider, definition: LoadDefinition(settings)),
+
+        SourceKind.Replay => CreateReplay(settings),
 
         SourceKind.ModbusTcp => new ModbusTelemetrySource(
             new ModbusOptions
@@ -62,4 +76,15 @@ public sealed class TelemetrySourceFactory(ILoggerFactory loggerFactory, TimePro
 
         _ => throw new ArgumentOutOfRangeException(nameof(settings), settings.Kind, "未知的传输方式"),
     };
+
+    private FrameTelemetrySource CreateReplay(SourceSettings settings)
+    {
+        var transport = new ReplayTransport(settings.ReplayFile, settings.ReplaySpeed);
+        return new FrameTelemetrySource(transport, loggerFactory, transport.Clock, definition: LoadDefinition(settings));
+    }
+
+    /// <summary>参数表有错时直接抛出，由界面显示原因；不能悄悄退回内置表，否则数值会错而用户不知道。</summary>
+    private static TelemetryDefinition LoadDefinition(SourceSettings settings) => settings.DefinitionFile.Length == 0
+        ? TelemetryDefinition.Default
+        : TelemetryDefinition.Parse(File.ReadAllText(settings.DefinitionFile));
 }

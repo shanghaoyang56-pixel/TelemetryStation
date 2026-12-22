@@ -13,16 +13,18 @@ namespace TelemetryStation.App.Services;
 /// </summary>
 public static class DemoRunner
 {
-    public static async Task RunAsync(MainWindow window, MainViewModel vm, string directory)
+    public static async Task RunAsync(MainWindow window, MainViewModel vm, string directory, string? definitionFile)
     {
         var exitCode = 0;
         try
         {
             Directory.CreateDirectory(directory);
+            vm.DefinitionFile = definitionFile ?? "";
             await vm.ConnectCommand.ExecuteAsync(null);
             await WaitAsync(() => vm.IsConnected && vm.IsHeartbeatOk, "连接并收到心跳");
 
             vm.ShowRawFrames = true;
+            vm.ToggleCaptureCommand.Execute(null);
             await vm.PayloadOnCommand.ExecuteAsync(null);
             await WaitAsync(() => vm.IsPayloadOn, "载荷打开");
 
@@ -33,7 +35,11 @@ public static class DemoRunner
             await Task.Delay(TimeSpan.FromSeconds(20));
             await CaptureAsync(window, directory, "realtime");
 
-            window.DetailTabs.SelectedIndex = 2;
+            window.DetailTabs.SelectedIndex = 1;
+            await CaptureAsync(window, directory, "parameters");
+            vm.ToggleCaptureCommand.Execute(null);
+
+            window.DetailTabs.SelectedIndex = 3;
             await CaptureAsync(window, directory, "raw-frames");
 
             window.Tabs.SelectedIndex = 1;
@@ -42,6 +48,19 @@ public static class DemoRunner
 
             window.Tabs.SelectedIndex = 2;
             await UpdateFirmwareAsync(window, vm, directory);
+
+            window.Tabs.SelectedIndex = 3;
+            await CaptureAsync(window, directory, "settings");
+
+            // 切到回放，播放刚才录的数据。
+            window.Tabs.SelectedIndex = 0;
+            window.DetailTabs.SelectedIndex = 1;
+            await vm.DisconnectCommand.ExecuteAsync(null);
+            vm.IsReplaySelected = true;
+            vm.ReplaySpeed = 5;
+            await vm.ConnectCommand.ExecuteAsync(null);
+            await WaitAsync(() => vm.ConnectionText.Contains("播放完毕"), "回放结束", 30);
+            await CaptureAsync(window, directory, "replay");
         }
         catch (Exception ex)
         {

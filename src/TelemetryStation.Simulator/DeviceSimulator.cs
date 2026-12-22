@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using TelemetryStation.Core.Models;
 using TelemetryStation.Protocol;
 using TelemetryStation.Protocol.Payloads;
@@ -47,7 +48,8 @@ public sealed class DeviceSimulator(Stream stream, DeviceModel device, Simulator
         while (!ct.IsCancellationRequested)
         {
             var payload = device.GenerateTelemetry();
-            await SendAsync(CommandCode.Telemetry, payload.Encode(), withFaults: true, ct);
+            var bytes = options.Extended ? AppendExtension(payload) : payload.Encode();
+            await SendAsync(CommandCode.Telemetry, bytes, withFaults: true, ct);
             TelemetrySent++;
 
             if (payload.Status.HasFlag(DeviceStatus.LowVoltage) && !_lowVoltageReported)
@@ -69,6 +71,17 @@ public sealed class DeviceSimulator(Stream stream, DeviceModel device, Simulator
 
             await Task.Delay(device.PeriodMs, ct);
         }
+    }
+
+    /// <summary>扩展参数：电量 uint8、信号强度 int8、陀螺温度 float32。</summary>
+    private static byte[] AppendExtension(TelemetryPayload payload)
+    {
+        var bytes = new byte[TelemetryPayload.Length + 6];
+        payload.Encode().CopyTo(bytes, 0);
+        bytes[17] = (byte)Math.Clamp((payload.VoltageMv - 6400) / 20, 0, 100);
+        bytes[18] = (byte)(sbyte)(-70 + payload.PitchCentiDeg / 30);
+        BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(19), payload.TemperatureDeciC / 10f + 8.25f);
+        return bytes;
     }
 
     private async Task HeartbeatLoopAsync(CancellationToken ct)

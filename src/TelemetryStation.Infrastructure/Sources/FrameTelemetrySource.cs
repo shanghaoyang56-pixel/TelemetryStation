@@ -2,9 +2,11 @@ using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
 using TelemetryStation.Core.Abstractions;
 using TelemetryStation.Core.Models;
+using TelemetryStation.Infrastructure.Recording;
 using TelemetryStation.Infrastructure.Services;
 using TelemetryStation.Infrastructure.Transport;
 using TelemetryStation.Protocol;
+using TelemetryStation.Protocol.Definitions;
 using TelemetryStation.Protocol.Payloads;
 
 namespace TelemetryStation.Infrastructure.Sources;
@@ -19,7 +21,7 @@ public sealed record HeartbeatOptions
 /// <summary>
 /// 自定义二进制协议数据源：字节流传输（串口或 TCP）+ 解帧采集 + 指令下发 + 双向心跳。
 /// </summary>
-public sealed class FrameTelemetrySource : ITelemetrySource, IRawFrameSource, IFirmwareTarget
+public sealed class FrameTelemetrySource : ITelemetrySource, IRawFrameSource, IParameterSource, IFirmwareTarget
 {
     private readonly ITransport _transport;
     private readonly AcquisitionService _acquisition;
@@ -29,20 +31,25 @@ public sealed class FrameTelemetrySource : ITelemetrySource, IRawFrameSource, IF
     private readonly ITimer _heartbeatTimer;
     private readonly HeartbeatOptions _heartbeat;
     private readonly LinkMonitor _link;
+    private readonly bool _isReplay;
+    private volatile RecordingWriter? _recording;
 
     public FrameTelemetrySource(ITransport transport, ILoggerFactory loggerFactory, TimeProvider? timeProvider = null,
-        HeartbeatOptions? heartbeat = null)
+        HeartbeatOptions? heartbeat = null, TelemetryDefinition? definition = null)
     {
         var time = timeProvider ?? TimeProvider.System;
         _heartbeat = heartbeat ?? new HeartbeatOptions();
         _link = new LinkMonitor(time, _heartbeat.Timeout);
         _transport = transport;
+        _isReplay = transport is ReplayTransport;
         _logger = loggerFactory.CreateLogger<FrameTelemetrySource>();
-        _acquisition = new AcquisitionService(transport, loggerFactory.CreateLogger<AcquisitionService>(), time);
+        _acquisition = new AcquisitionService(transport, loggerFactory.CreateLogger<AcquisitionService>(), time, definition);
         _commands = new CommandService(transport, _acquisition, loggerFactory.CreateLogger<CommandService>());
         _firmware = new FirmwareUpdateService(_commands, () => _transport.State, loggerFactory.CreateLogger<FirmwareUpdateService>());
 
         _transport.StateChanged += OnTransportStateChanged;
+        _transport.DataReceived += data => _recording?.Write(FrameDirection.Received, data.Span);
+        _commands.FrameSent += bytes => _recording?.Write(FrameDirection.Sent, bytes);
         _acquisition.HeartbeatReceived += _link.MarkAlive;
         _acquisition.TelemetryDecoded += p => TelemetryDecoded?.Invoke(p);
         _acquisition.FrameReceived += f => RawFrame?.Invoke("RX", f.Command, FrameBuilder.Build(f));
@@ -69,6 +76,28 @@ public sealed class FrameTelemetrySource : ITelemetrySource, IRawFrameSource, IF
 
     public bool IsLinkStale => _link.IsStale;
 
+    public bool IsReplay => _isReplay;
+
+    /// <summary>回放进度 0–1，不是回放时为 null。</summary>
+    public double? ReplayProgress => (_transport as ReplayTransport)?.Progress;
+
+    public ParameterSnapshot? LatestParameters => _acquisition.LatestParameters;
+
+    /// <summary>开始把收发的原始字节录到文件。录的是解帧之前的数据，回放时会重新走一遍解析。</summary>
+    public void StartRecording(string path)
+    {
+        StopRecording();
+        _recording = new RecordingWriter(path);
+    }
+
+    /// <summary>停止录制，返回写入的字节数。</summary>
+    public long StopRecording()
+    {
+        var recording = Interlocked.Exchange(ref _recording, null);
+        recording?.Dispose();
+        return recording?.BytesWritten ?? 0;
+    }
+
     public CommunicationStats GetStats() => _acquisition.GetStats();
 
     public void ResetStats() => _acquisition.ResetStats();
@@ -76,6 +105,11 @@ public sealed class FrameTelemetrySource : ITelemetrySource, IRawFrameSource, IF
     public async Task OpenAsync(CancellationToken cancellationToken = default)
     {
         await _transport.OpenAsync(cancellationToken);
+        if (_isReplay)
+        {
+            return; // 回放没有对端，不发心跳，也不做超时判定
+        }
+
         _link.OnOpened();
         _heartbeatTimer.Change(_heartbeat.Interval, _heartbeat.Interval);
     }
@@ -106,6 +140,7 @@ public sealed class FrameTelemetrySource : ITelemetrySource, IRawFrameSource, IF
         _commands.Dispose();
         _acquisition.Dispose();
         await _transport.DisposeAsync();
+        StopRecording();
     }
 
     private void OnTransportStateChanged(ConnectionState state)

@@ -3,6 +3,7 @@ using TelemetryStation.Core.Abstractions;
 using TelemetryStation.Core.Models;
 using TelemetryStation.Infrastructure.Services;
 using TelemetryStation.Protocol;
+using TelemetryStation.Protocol.Definitions;
 using TelemetryStation.Protocol.Payloads;
 
 namespace TelemetryStation.Infrastructure.Sources;
@@ -47,6 +48,12 @@ public interface ITelemetrySource : IAsyncDisposable
     Task<CommandResult> SendRemoteCommandAsync(RemoteCommand command, CancellationToken cancellationToken = default);
 
     Task<CommandResult> SetSamplePeriodAsync(ushort periodMs, CancellationToken cancellationToken = default);
+}
+
+/// <summary>按参数表解码、能给出全部遥测参数的数据源（自定义协议）。</summary>
+public interface IParameterSource
+{
+    ParameterSnapshot? LatestParameters { get; }
 }
 
 /// <summary>能提供原始帧字节的数据源（自定义协议），用于 Hex 面板。</summary>

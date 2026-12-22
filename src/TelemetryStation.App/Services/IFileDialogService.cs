@@ -12,7 +12,7 @@ public interface IFileDialogService
     string? ShowSaveFile(string title, string filter, string defaultFileName);
 
     /// <summary>弹出打开对话框，返回选择的路径；取消返回 null。</summary>
-    string? ShowOpenFile(string title, string filter);
+    string? ShowOpenFile(string title, string filter, string? initialDirectory = null);
 }
 
 public sealed class FileDialogService : IFileDialogService
@@ -30,9 +30,9 @@ public sealed class FileDialogService : IFileDialogService
         return dialog.ShowDialog() == true ? dialog.FileName : null;
     }
 
-    public string? ShowOpenFile(string title, string filter)
+    public string? ShowOpenFile(string title, string filter, string? initialDirectory = null)
     {
-        var dialog = new OpenFileDialog { Title = title, Filter = filter };
+        var dialog = new OpenFileDialog { Title = title, Filter = filter, InitialDirectory = initialDirectory ?? "" };
         return dialog.ShowDialog() == true ? dialog.FileName : null;
     }
 }

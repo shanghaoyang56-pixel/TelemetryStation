@@ -33,6 +33,9 @@ public sealed record SimulatorOptions
 
     public int? Seed { get; init; }
 
+    /// <summary>遥测负载附加电量、信号强度、陀螺温度，配合 docs/telemetry-extended.json 使用。</summary>
+    public bool Extended { get; init; }
+
     public static SimulatorOptions Parse(string[] args)
     {
         var options = new SimulatorOptions();
@@ -49,6 +52,7 @@ public sealed record SimulatorOptions
                 "--period" => options with { PeriodMs = int.Parse(Next(), CultureInfo.InvariantCulture) },
                 "--drop" => options with { DropRate = double.Parse(Next(), CultureInfo.InvariantCulture) },
                 "--corrupt" => options with { CorruptRate = double.Parse(Next(), CultureInfo.InvariantCulture) },
+                "--extended" => options with { Extended = true },
                 "--split" => options with { Split = true },
                 "--seed" => options with { Seed = int.Parse(Next(), CultureInfo.InvariantCulture) },
                 "-h" or "--help" => throw new HelpRequestedException(),
@@ -78,6 +82,7 @@ public sealed record SimulatorOptions
           --drop <0-1>       丢帧概率
           --corrupt <0-1>    误码概率（翻转一个字节）
           --split            把帧拆成多段发送
+          --extended         附加 3 个扩展遥测参数（参数表见 docs/telemetry-extended.json）
           --seed <n>         随机种子，便于复现
         """;
 }

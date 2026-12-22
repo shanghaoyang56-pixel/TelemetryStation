@@ -76,7 +76,8 @@ public partial class App : Application
 
         if (demoDirectory is not null)
         {
-            await DemoRunner.RunAsync(window, _host.Services.GetRequiredService<MainViewModel>(), demoDirectory);
+            await DemoRunner.RunAsync(window, _host.Services.GetRequiredService<MainViewModel>(), demoDirectory,
+                e.Args.SkipWhile(a => a != "--definition").Skip(1).FirstOrDefault());
         }
     }
 

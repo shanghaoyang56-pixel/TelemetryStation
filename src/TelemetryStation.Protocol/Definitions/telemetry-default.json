@@ -1,0 +1,13 @@
+{
+  "name": "标准遥测",
+  "parameters": [
+    { "key": "timestamp",   "name": "设备时间",   "offset": 0,  "type": "UInt32", "unit": "ms" },
+    { "key": "temperature", "name": "温度",       "offset": 4,  "type": "Int16",  "scale": 0.1,  "unit": "°C", "decimals": 1, "min": -20, "max": 60 },
+    { "key": "voltage",     "name": "母线电压",   "offset": 6,  "type": "UInt16", "unit": "mV", "min": 7000, "max": 8400 },
+    { "key": "current",     "name": "电流",       "offset": 8,  "type": "Int16",  "unit": "mA", "max": 3000 },
+    { "key": "roll",        "name": "滚转角",     "offset": 10, "type": "Int16",  "scale": 0.01, "unit": "°", "decimals": 2, "min": -10, "max": 10 },
+    { "key": "pitch",       "name": "俯仰角",     "offset": 12, "type": "Int16",  "scale": 0.01, "unit": "°", "decimals": 2, "min": -10, "max": 10 },
+    { "key": "yaw",         "name": "偏航角",     "offset": 14, "type": "Int16",  "scale": 0.01, "unit": "°", "decimals": 2 },
+    { "key": "status",      "name": "状态位",     "offset": 16, "type": "UInt8" }
+  ]
+}

@@ -4,6 +4,10 @@
     <ProjectReference Include="..\TelemetryStation.Core\TelemetryStation.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="Definitions\telemetry-default.json" LogicalName="telemetry-default.json" />
+  </ItemGroup>
+
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
